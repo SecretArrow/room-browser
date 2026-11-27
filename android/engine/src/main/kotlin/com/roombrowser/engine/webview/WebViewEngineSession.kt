@@ -2342,7 +2342,7 @@ internal class WebViewEngineSession(
         webView.setOnLongClickListener {
             val hit = webView.hitTestResult
             val raw = hit.extra ?: ""
-            val link = when (hit.result) {
+            val link = when (hit.type) {
                 WebView.HitTestResult.SRC_ANCHOR_TYPE,
                 WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE,
                 WebView.HitTestResult.IMAGE_TYPE -> raw
@@ -2353,7 +2353,7 @@ internal class WebViewEngineSession(
                 // the image variants carry the URL as their extra and have
                 // no label to offer. Resolving an image link's label would
                 // mean querying the DOM, which the hit test already did.
-                val label = if (hit.result == WebView.HitTestResult.SRC_ANCHOR_TYPE) raw else ""
+                val label = if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) raw else ""
                 listener?.onLinkLongPressed(this@WebViewEngineSession, link, label)
                 true
             } else {
