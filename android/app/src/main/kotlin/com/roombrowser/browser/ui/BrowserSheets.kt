@@ -578,7 +578,8 @@ fun LinkContextSheet(
 }
 
 @Composable
-private fun SheetSectionLabel(text: String) {    val extras = LocalRoomExtras.current
+private fun SheetSectionLabel(text: String) {
+    val extras = LocalRoomExtras.current
     Text(
         text,
         style = MaterialTheme.typography.labelMedium,
