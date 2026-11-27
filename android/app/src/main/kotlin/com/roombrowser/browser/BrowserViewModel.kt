@@ -236,6 +236,18 @@ class BrowserViewModel(
         private set
 
     /**
+     * The long-pressed link awaiting the user's context-menu choice, or null
+     * when no menu is up. The engine supplies the pair (target URL + anchor
+     * text) from its hit test; the sheet is built from it and every choice
+     * re-enters through loadUrl/download/clipboard, so the state is material
+     * rather than a command.
+     */
+    var linkMenu by mutableStateOf<LinkMenu?>(null)
+
+    /** Menu material for a long-pressed link (see [linkMenu]). */
+    data class LinkMenu(val url: String, val text: String)
+
+    /**
      * Short identity for THIS ViewModel, carried on every RoomNav line.
      *
      * WHY (CI 36949239247/36944983033): one BrowserActivity lifecycle can
@@ -1359,6 +1371,19 @@ class BrowserViewModel(
             // contentLength and referer travel with the row so a resume/retry
             // after a process death behaves like the original attempt.
             download(url, name, mimeType ?: "", userAgent, contentLength, referer)
+        }
+
+        /**
+         * A long-pressed link only matters from the tab the user is looking
+         * at: a background engine's sheet would land over whatever page is
+         * actually on screen. The menu's material is the engine-supplied hit
+         * (url + anchor text); the sheet never executes anything itself --
+         * every choice re-enters through loadUrl/download/copy, so the menu
+         * adds no new trust path.
+         */
+        override fun onLinkLongPressed(session: EngineSession, url: String, text: String) {
+            if (session !== activeSession) return
+            linkMenu = LinkMenu(url, text)
         }
 
         override fun openNewWindow(session: EngineSession, url: String) {

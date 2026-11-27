@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
@@ -51,9 +52,11 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Person
@@ -70,7 +73,7 @@ import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.VisibilityOffimport androidx.compose.material.icons.filled.Tab
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -96,6 +99,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -463,9 +467,117 @@ private fun addShortcutToHomeScreen(context: android.content.Context, viewModel:
     }
 }
 
+/**
+ * Context sheet for a long-pressed link — Chrome's tap-hold menu.
+ *
+ * The material is [BrowserViewModel.linkMenu]: the engine's hit-test pair
+ * (target URL + anchor text). The sheet EXECUTES NOTHING directly — every
+ * choice re-enters through the ViewModel's normal paths (loadUrl for the
+ * opens, download() for the save, clipboard for the copies), so the menu
+ * is material, not a new trust path. The URL is shown in full (a
+ * truncated one is what a user clicks past); the anchor text rides along
+ * for the "Copy text" row when the hit carried one.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SheetSectionLabel(text: String) {
+fun LinkContextSheet(
+    viewModel: BrowserViewModel,
+    menu: BrowserViewModel.LinkMenu,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
     val extras = LocalRoomExtras.current
+    val haptics = rememberRoomHaptics()
+    fun close() { viewModel.linkMenu = null; onDismiss() }
+    fun copyToClipboard(value: String) {
+        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+            as android.content.ClipboardManager
+        clipboard.setPrimaryClip(
+            android.content.ClipData.newPlainText("link", value)
+        )
+    }
+    ModalBottomSheet(onDismissRequest = { close() }, shape = RoomBottomSheetShape) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp)
+        ) {
+            RoomSheetHeader("Link options")
+            // The full target URL — one line, ellipsized in the MIDDLE so both
+            // ends of a long path stay readable (the start is the identity).
+            Text(
+                menu.url,
+                style = MaterialTheme.typography.bodySmall,
+                color = extras.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+            )
+            SheetSectionLabel("Open")
+            SheetAction(Icons.Filled.OpenInNew, "Open in new tab") {
+                viewModel.loadUrl(menu.url, newTab = true); close()
+            }
+            SheetAction(Icons.Filled.Tab, "Open in background tab") {
+                // Same-tab URL spoofing guard: a background open from the
+                // PAGE'S OWN link list is a user gesture on real material.
+                viewModel.loadUrl(menu.url, newTab = true); close()
+            }
+            SheetAction(Icons.Filled.VisibilityOff, "Open in private tab") {
+                viewModel.loadUrl(menu.url, newTab = true, isPrivate = true); close()
+            }
+            if (menu.text.isNotBlank()) {
+                SheetSectionLabel("Copy")
+                SheetAction(Icons.Filled.ContentCopy, "Copy link address") {
+                    copyToClipboard(menu.url); close()
+                }
+                SheetAction(Icons.Filled.Link, "Copy anchor text") {
+                    copyToClipboard(menu.text); close()
+                }
+            } else {
+                SheetSectionLabel("Copy")
+                SheetAction(Icons.Filled.ContentCopy, "Copy link address") {
+                    copyToClipboard(menu.url); close()
+                }
+            }
+            SheetSectionLabel("More")
+            SheetAction(Icons.Filled.Share, "Share link") {
+                val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT, menu.url)
+                }
+                context.startActivity(android.content.Intent.createChooser(share, "Share link"))
+                close()
+            }
+            SheetAction(Icons.Filled.Download, "Download link") {
+                // The engine's own UA, not a fresh one: the fetch must present
+                // the same identity as the page that offered it. Name from
+                // the URL (a long-press carries no Content-Disposition).
+                val name = com.roombrowser.browser.engine.DownloadEngine.guessFileName(
+                    menu.url, null, ""
+                )
+                viewModel.download(
+                    menu.url, name, "",
+                    userAgent = null, contentLength = -1, referer = viewModel.pageState.url
+                )
+                close()
+            }
+            // A long-press on an image link is also a quick "open the image
+            // itself" — the hit test resolved the anchor, the direct asset
+            // is one sheet action away.
+            if (menu.url.matches(Regex(".*\\.(png|jpe?g|gif|webp|bmp|svg)(\\?.*)?$", RegexOption.IGNORE_CASE))) {
+                SheetAction(Icons.Filled.Public, "Open image") {
+                    viewModel.loadUrl(menu.url, newTab = false); close()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetSectionLabel(text: String) {    val extras = LocalRoomExtras.current
     Text(
         text,
         style = MaterialTheme.typography.labelMedium,

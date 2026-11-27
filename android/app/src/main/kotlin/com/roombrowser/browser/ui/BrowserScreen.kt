@@ -594,6 +594,18 @@ fun BrowserScreen(
         )
     }
 
+    // A long-pressed link's context sheet. The ViewModel owns the menu state
+    // (the engine's listener fires it); BackHandler below does NOT need a
+    // branch — ModalBottomSheet registers its own Back callback, which fires
+    // before this composable's and closes the sheet first.
+    viewModel.linkMenu?.let { menu ->
+        LinkContextSheet(
+            viewModel = viewModel,
+            menu = menu,
+            onDismiss = { }
+        )
+    }
+
     // The page assistant re-reads providers on the controller's refresh()
     // (called from the sheet's own LaunchedEffect below) — Room's
     // cross-process ping can lag behind the settings screens — and its

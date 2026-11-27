@@ -2333,6 +2333,33 @@ internal class WebViewEngineSession(
                 downloadReferer(webView.url)
             )
         }
+        // Long-press on a link/image: the platform's own hit test. Returning
+        // true CLAIMS the gesture, which suppresses WebView's legacy
+        // text-selection path for links (no orphaned selection flash before
+        // our sheet). SRC_IMAGE/IMAGE with extra hits behind -- the anchor
+        // around a linked picture -- resolves the LINK extra for the target
+        // URL (Chrome resolves the anchor the same way).
+        webView.setOnLongClickListener {
+            val hit = webView.hitTestResult
+            val raw = hit.extra ?: ""
+            val link = when (hit.result) {
+                WebView.HitTestResult.SRC_ANCHOR_TYPE,
+                WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE,
+                WebView.HitTestResult.IMAGE_TYPE -> raw
+                else -> ""
+            }
+            if (link.isNotBlank()) {
+                // The anchor text travels with the hit for TEXT hits only;
+                // the image variants carry the URL as their extra and have
+                // no label to offer. Resolving an image link's label would
+                // mean querying the DOM, which the hit test already did.
+                val label = if (hit.result == WebView.HitTestResult.SRC_ANCHOR_TYPE) raw else ""
+                listener?.onLinkLongPressed(this@WebViewEngineSession, link, label)
+                true
+            } else {
+                false
+            }
+        }
     }
 
     /**

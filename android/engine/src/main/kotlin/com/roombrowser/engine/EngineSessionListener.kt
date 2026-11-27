@@ -481,6 +481,21 @@ interface EngineSessionListener {
     ) {}
 
     /**
+     * The user long-pressed a link (or an image with a link) in the page.
+     *
+     * The WebView edition implements this from the platform's long-press +
+     * hit-test; an edition with no such notion does not implement it, and the
+     * absence is honest (no context menu there) rather than a silent default
+     * that looks like a working feature.
+     *
+     * [url] is the hit's target URL and [text] is its anchor text, which may
+     * be blank (image links). Both are PAGE-CONTROLLED values: the host must
+     * treat them exactly as it treats a clicked URL (the navigation callback
+     * is the trust anchor for what is loaded; this is the menu's material).
+     */
+    fun onLinkLongPressed(session: EngineSession, url: String, text: String) {}
+
+    /**
      * The page asked for the user's location. [origin] may be null when the
      * engine cannot attribute the request, and a null origin is not a reason
      * to grant anything.
