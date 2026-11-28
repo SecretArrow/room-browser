@@ -2310,14 +2310,20 @@ internal class WebViewEngineSession(
         // The find bar's "3/17" answer. WebView's FindListener fires with the
         // match count after every findAllAsync; the stepping itself is driven
         // from the app side (window.find), so the listener only reports the
-        // count. Registered here, beside the clients, because the view
-        // instance is final — the one created above is the one that reports.
-        webView.setFindListener { activeMatchIndex, matchCount ->
-            listener?.onFindResult(
-                this@WebViewEngineSession,
-                activeMatchIndex,
-                matchCount
-            )
+        // count. isDoneCounting is folded away HERE — the app-side contract
+        // takes the pair as settled (a partial count would flash a smaller
+        // "3/12" before correcting to "3/17"), and the fields the bar needs
+        // are exactly the two the contract carries. Registered beside the
+        // clients, because the view instance is final — the one created above
+        // is the one that reports.
+        webView.setFindListener { activeMatchIndex, matchCount, isDoneCounting ->
+            if (isDoneCounting) {
+                listener?.onFindResult(
+                    this@WebViewEngineSession,
+                    activeMatchIndex,
+                    matchCount
+                )
+            }
         }
         webView.addJavascriptInterface(vaultPageBridge, WebViewPageChannels.VAULT_INTERFACE)
         webView.addJavascriptInterface(walletPageBridge, WebViewPageChannels.WALLET_INTERFACE)
