@@ -116,6 +116,14 @@ class RoomSessionListener(
         fun onHistoryChanged(session: EngineSession, canGoBack: Boolean, canGoForward: Boolean)
 
         /**
+         * The find bar's live answer: which match is highlighted and how many
+         * exist. [session] is the engine that fired — find state is active-
+         * tab UI state, so the callback routes by session, the same contract
+         * every other per-tab callback here follows.
+         */
+        fun onFindResult(session: EngineSession, activeMatch: Int, matchCount: Int)
+
+        /**
          * A main-frame load failed, for a reason that is NOT a certificate
          * failure. [kind] is the engine-neutral category (TRANSPORT covers
          * DNS failure, a refused connection and a drop, which the two engines
@@ -412,6 +420,10 @@ class RoomSessionListener(
 
     override fun onProgress(session: EngineSession, progress: Int) {
         callbacks.onProgress(session, progress)
+    }
+
+    override fun onFindResult(session: EngineSession, activeMatch: Int, matchCount: Int) {
+        callbacks.onFindResult(session, activeMatch, matchCount)
     }
 
     /**
