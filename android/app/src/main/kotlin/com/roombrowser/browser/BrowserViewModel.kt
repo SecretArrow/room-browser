@@ -1829,6 +1829,46 @@ class BrowserViewModel(
         if (url.isNotBlank()) loadUrl(url)
     }
 
+    /**
+     * Omnibox suggestions: up to [MAX] rows the user already visited or
+     * bookmarked, answering the query being typed. Local over the loaded
+     * Room lists, never a DB round-trip per keystroke — both lists are
+     * already materialized in this ViewModel, and history is capped by the
+     * repo's own query, so the filter is bounded on both sides.
+     *
+     * Bookmarks first (they are the deliberate saves), history after, a URL
+     * appearing in both deduped to its bookmark row. Titles match too — "the
+     * cooking site" must find the bookmark named that, not only its host.
+     */
+    fun omniboxSuggestions(query: String): List<OmniboxSuggestion> {
+        val needle = query.trim()
+        if (needle.isEmpty()) return emptyList()
+        val out = mutableListOf<OmniboxSuggestion>()
+        val seen = HashSet<String>()
+        val matches = { title: String, url: String ->
+            title.contains(needle, ignoreCase = true) ||
+                url.contains(needle, ignoreCase = true)
+        }
+        for (b in bookmarks) {
+            if (matches(b.title, b.url)) {
+                if (seen.add(b.url)) {
+                    out.add(OmniboxSuggestion(b.title.ifBlank { b.url }, b.url, isBookmark = true))
+                }
+            }
+        }
+        for (h in recentHistory) {
+            if (matches(h.title, h.url)) {
+                if (seen.add(h.url)) {
+                    out.add(OmniboxSuggestion(h.title.ifBlank { h.url }, h.url, isBookmark = false))
+                }
+            }
+        }
+        return out.take(MAX_OMNIBOX_SUGGESTIONS)
+    }
+
+    /** One row of the omnibox's suggestion list. */
+    data class OmniboxSuggestion(val title: String, val url: String, val isBookmark: Boolean)
+
     fun loadUrl(url: String, newTab: Boolean = false, isPrivate: Boolean = false) {
         // Macro capture: an omnibox/bookmark navigation is a chrome action
         // the page probe cannot see — record it here, before the launch
@@ -4258,6 +4298,13 @@ class BrowserViewModel(
 
     companion object {
         const val DAY_MS = 24L * 60 * 60 * 1000
+
+        /**
+         * Rows in the omnibox suggestion list. Enough to cover a real
+         * decision, few enough that the dropdown never becomes the page —
+         * the keyboard already owns half the screen.
+         */
+        private const val MAX_OMNIBOX_SUGGESTIONS = 6
 
         /**
          * The string extra Chromium writes into an `intent://` URI as

@@ -36,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
@@ -116,6 +117,11 @@ fun BrowserContent(
     }
     val context = LocalContext.current
     val haptics = rememberRoomHaptics()
+    // Focus lives HERE (BrowserContent scope), not inside the omnibox row:
+    // the suggestion overlay below reads it, and the two must agree on one
+    // source of truth — a row-local copy would desync the moment the row
+    // recomposes for unrelated reasons.
+    var omniFocused by remember { mutableStateOf(false) }
     Column(modifier.fillMaxSize()) {
         // ---------- Omnibox row (floating pill) ---------------------------
         Row(
@@ -143,7 +149,8 @@ fun BrowserContent(
             // the field is focused (160ms tween, snap under reduced motion).
             // The caret is still the working feedback; this is the glance
             // one, so the pill visibly "wakes up" when it becomes editable.
-            var omniFocused by remember { mutableStateOf(false) }
+            // (omniFocused itself lives in the parent scope — the suggestion
+            // overlay below reads the same state.)
             val omniBorder by animateColorAsState(
                 targetValue = if (omniFocused) extras.primary else extras.border,
                 animationSpec = if (extras.reducedMotion) snap() else tween(RoomMotion.FADE_MS),
@@ -322,6 +329,70 @@ fun BrowserContent(
                     onOmniSubmit = { viewModel.onOmniBoxInput(it) }
                 )
                 else -> EngineViewHost(viewModel = viewModel)
+            }
+
+            // ---------- Omnibox suggestion overlay --------------------------------
+            // The user's own past, answering the query being typed. Shown only
+            // while the field holds focus AND text — focus without text is
+            // browsing, not searching, and text without focus is a URL being
+            // read, not typed. Tapping a row loads it and clears the dropdown;
+            // the keyboard stays up so the next keystroke can continue.
+            val suggestions = if (omniFocused && omniInput.text.isNotBlank()) {
+                viewModel.omniboxSuggestions(omniInput.text)
+            } else {
+                emptyList()
+            }
+            if (suggestions.isNotEmpty()) {
+                Column(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp)
+                        .clip(RoundedCornerShape(extras.radius.dp))
+                        .background(extras.addressBar.copy(alpha = 0.98f))
+                        .verticalScroll(rememberScrollState())
+                        .semantics { contentDescription = "Omnibox suggestions" }
+                ) {
+                    suggestions.forEach { s ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    haptics.tick()
+                                    viewModel.loadUrl(s.url)
+                                    // Clear, not just blur: the next field read
+                                    // must not resurrect this query's list.
+                                    omniInput = TextFieldValue("")
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                if (s.isBookmark) Icons.Filled.Star else Icons.Filled.History,
+                                contentDescription = null,
+                                tint = if (s.isBookmark) extras.primary else extras.icon,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    s.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = extras.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    s.url,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = extras.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // ---------- Arc-style downloads pill --------------------------------
