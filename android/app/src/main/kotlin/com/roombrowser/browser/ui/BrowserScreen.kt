@@ -446,7 +446,8 @@ fun BrowserScreen(
                             viewModel = viewModel,
                             modifier = Modifier.fillMaxSize(),
                             onShowShields = { showShields = true },
-                            onOpenPrivacyDashboard = { navigateTo(BrowserRoute.PrivacyDashboard) }
+                            onOpenPrivacyDashboard = { navigateTo(BrowserRoute.PrivacyDashboard) },
+                            onOpenDownloads = { navigateTo(BrowserRoute.Downloads) }
                         )
                         // The pick scrim covers ONLY the page — the recording
                         // bar and the playback HUD above stay live, and the

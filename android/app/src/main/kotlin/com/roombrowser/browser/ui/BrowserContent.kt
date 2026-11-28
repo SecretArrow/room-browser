@@ -8,6 +8,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,6 +35,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
@@ -101,6 +104,7 @@ fun BrowserContent(
     viewModel: BrowserViewModel,
     onShowShields: () -> Unit,
     onOpenPrivacyDashboard: () -> Unit,
+    onOpenDownloads: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val page = viewModel.pageState
@@ -319,6 +323,96 @@ fun BrowserContent(
                 )
                 else -> EngineViewHost(viewModel = viewModel)
             }
+
+            // ---------- Arc-style downloads pill --------------------------------
+            // While anything is downloading, a small floating pill rides the
+            // page's bottom-start corner: the one-glance answer to "is it
+            // still going?" without leaving the page. Tapping it jumps to the
+            // Downloads screen, where the full controls (pause/resume/cancel)
+            // live — the pill itself never hosts a control, so the page keeps
+            // every tap the pill does not explicitly claim.
+            DownloadsMiniPill(
+                downloads = viewModel.downloads,
+                onOpenDownloads = onOpenDownloads
+            )
+        }
+    }
+}
+
+/**
+ * The floating one-glance downloads indicator (Arc-style).
+ *
+ * WHY A PILL AND NOT A TOAST. A toast dies and cannot be revisited; a
+ * notification leaves the app. The pill stays for the whole transfer and
+ * disappears on its own once nothing is RUNNING/QUEUED — present while it
+ * is useful, gone when it is not.
+ *
+ * Material is the LIVE rows (the ViewModel's Room flow), so the percent
+ * ticks in place. One line: the top-most active download's name and
+ * percent (or "N downloads" when more than one runs — the count is the
+ * glanceable fact there, a carousel is not). Failed/finished rows never
+ * appear here; their home is the Downloads screen.
+ */
+@Composable
+private fun DownloadsMiniPill(
+    downloads: List<com.roombrowser.data.db.DownloadEntity>,
+    onOpenDownloads: () -> Unit
+) {
+    val extras = LocalRoomExtras.current
+    val haptics = rememberRoomHaptics()
+    // The active set, in list order (newest first — the repo returns that).
+    val active = remember(downloads) {
+        downloads.filter {
+            it.status == com.roombrowser.data.repo.DownloadStatus.RUNNING.name ||
+                it.status == com.roombrowser.data.repo.DownloadStatus.QUEUED.name ||
+                it.status == com.roombrowser.data.repo.DownloadStatus.PAUSED.name
+        }
+    }
+    AnimatedVisibility(
+        visible = active.isNotEmpty(),
+        enter = fadeIn(tween(RoomMotion.FADE_MS)) + slideInVertically(
+            initialOffsetY = { it / 2 }, animationSpec = tween(RoomMotion.FADE_MS)
+        ),
+        exit = fadeOut(tween(RoomMotion.FADE_MS)) + slideOutVertically(
+            targetOffsetY = { it / 2 }, animationSpec = tween(RoomMotion.FADE_MS)
+        )
+    ) {
+        val lead = active.first()
+        val percent = com.roombrowser.domain.download.DownloadFormat.percent(
+            lead.downloadedBytes, lead.totalBytes
+        )
+        val label = when {
+            active.size > 1 -> "${active.size} downloads"
+            percent != null -> "${lead.fileName.take(18)} · $percent%"
+            else -> lead.fileName.take(18)
+        }
+        Row(
+            Modifier
+                .padding(start = 12.dp, bottom = 10.dp)
+                .clip(RoundedCornerShape(50))
+                .background(extras.background.copy(alpha = 0.96f))
+                .border(1.dp, extras.border, RoundedCornerShape(50))
+                .clickable {
+                    haptics.tick()
+                    onOpenDownloads()
+                }
+                .semantics { contentDescription = "Downloads in progress" }
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Filled.Download,
+                contentDescription = null,
+                tint = extras.primary,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = extras.textPrimary,
+                maxLines = 1
+            )
         }
     }
 }
