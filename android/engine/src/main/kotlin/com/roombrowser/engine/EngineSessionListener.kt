@@ -259,6 +259,18 @@ interface EngineSessionListener {
     fun onProgress(session: EngineSession, progress: Int) {}
 
     /**
+     * The number of matches [EngineSession.findInPage] found for the active
+     * query, and which one is highlighted (0-based; -1 when the engine
+     * cannot tell, which is also the answer before the first search).
+     *
+     * Stepping between matches stays the app's own job (it drives
+     * `window.find` through evaluateJs) — this reports the COUNT the find
+     * bar answers "3/17" with, which WebView computes exactly and the
+     * highlight calls do not.
+     */
+    fun onFindResult(session: EngineSession, activeMatch: Int, matchCount: Int) {}
+
+    /**
      * Whether the session can move in either direction right now.
      *
      * Reports state rather than reacting to a command, because the two engines

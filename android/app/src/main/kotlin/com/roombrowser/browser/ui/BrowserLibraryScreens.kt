@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -49,6 +50,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -544,12 +546,50 @@ private fun TabCard(
 fun BookmarksScreen(viewModel: BrowserViewModel, onClose: () -> Unit) {
     val bookmarks = viewModel.bookmarks
     val extras = LocalRoomExtras.current
+    // Every library that can outgrow one screen owes a filter — a bookmark
+    // list is a find-it-again surface, not a browse-everything one. Case-
+    // insensitive over title AND url (the title alone misses the bookmark
+    // saved before the page set one). Local filtering, not a DB query: the
+    // full list is already materialized, and a keystroke must not round-trip
+    // Room before the row narrows.
+    var search by remember { mutableStateOf("") }
+    val needle = search.trim()
+    val shown = if (needle.isEmpty()) bookmarks else bookmarks.filter {
+        it.title.contains(needle, ignoreCase = true) ||
+            it.url.contains(needle, ignoreCase = true)
+    }
     Column(Modifier.fillMaxSize().background(extras.background)) {
         LibraryTopBar(title = "Bookmarks", onClose = onClose)
+        if (bookmarks.isNotEmpty()) {
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                placeholder = { Text("Search bookmarks") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (search.isNotEmpty()) {
+                        IconButton(onClick = { search = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+        }
         if (bookmarks.isEmpty()) {
             CenteredEmptyState("No bookmarks", "Bookmarks are stored per profile.", Modifier.weight(1f))
+        } else if (shown.isEmpty()) {
+            CenteredEmptyState(
+                "No matches",
+                "Nothing bookmarked matches \"$needle\".",
+                Modifier.weight(1f)
+            )
         } else {
-            val byFolder = bookmarks.groupBy { it.folder }
+            val byFolder = shown.groupBy { it.folder }
             LazyColumn(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -586,6 +626,15 @@ fun HistoryScreen(viewModel: BrowserViewModel, onClose: () -> Unit) {
     val history = viewModel.recentHistory
     val extras = LocalRoomExtras.current
     var confirmClear by remember { mutableStateOf(false) }
+    // Same rationale as the bookmarks screen: history is the longest list in
+    // the app and the one a filter pays off fastest on. Title AND url, case-
+    // insensitive, local — the Room flow already holds the list.
+    var search by remember { mutableStateOf("") }
+    val needle = search.trim()
+    val shown = if (needle.isEmpty()) history else history.filter {
+        it.title.contains(needle, ignoreCase = true) ||
+            it.url.contains(needle, ignoreCase = true)
+    }
     Column(Modifier.fillMaxSize().background(extras.background)) {
         LibraryTopBar(
             title = "History",
@@ -594,14 +643,40 @@ fun HistoryScreen(viewModel: BrowserViewModel, onClose: () -> Unit) {
                 TextButton(onClick = { confirmClear = true }) { Text("Clear all") }
             }
         )
+        if (history.isNotEmpty()) {
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                placeholder = { Text("Search history") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (search.isNotEmpty()) {
+                        IconButton(onClick = { search = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+        }
         if (history.isEmpty()) {
             CenteredEmptyState("No history", "History is stored per profile and never shared.", Modifier.weight(1f))
+        } else if (shown.isEmpty()) {
+            CenteredEmptyState(
+                "No matches",
+                "Nothing in this profile's history matches \"$needle\".",
+                Modifier.weight(1f)
+            )
         } else {
             LazyColumn(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                listItems(history, key = { it.id }) { entry ->
+                listItems(shown, key = { it.id }) { entry ->
                     LibraryListRow(
                         modifier = Modifier.animateItem(),
                         icon = Icons.Filled.History,

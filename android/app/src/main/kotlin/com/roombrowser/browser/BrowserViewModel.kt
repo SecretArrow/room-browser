@@ -232,6 +232,16 @@ class BrowserViewModel(
     var pageProgress by mutableIntStateOf(0)
         private set
 
+    /**
+     * The find bar's live answer: which match is highlighted and how many
+     * exist, or null when no search is live. Kept as a pair in a single state
+     * so the "3/17" label composes from one read (two separate ints would
+     * recompose the label twice per update for no gain). Reset by every fresh
+     * query — a stale "17" from the last search is worse than no number.
+     */
+    var findMatches by mutableStateOf<Pair<Int, Int>?>(null)
+        private set
+
     var pageError by mutableStateOf<PageError?>(null)
         private set
 
@@ -1267,6 +1277,15 @@ class BrowserViewModel(
             if (pageState.loading != loading) {
                 pageState = pageState.copy(loading = loading)
             }
+        }
+
+        override fun onFindResult(session: EngineSession, activeMatch: Int, matchCount: Int) {
+            // Find state is ACTIVE-tab UI state for the same reason progress
+            // is: the count belongs to the page the find bar is searching,
+            // and that bar reads the active session only. Stale counts from
+            // a session the user already left must not survive a switch.
+            if (session !== activeSession) return
+            findMatches = activeMatch to matchCount
         }
 
         override fun onTitleChanged(session: EngineSession, title: String) {
@@ -3437,6 +3456,10 @@ class BrowserViewModel(
     // ---------- Find in page ----------
 
     fun findInPage(query: String) {
+        // A fresh query drops the last search's count before the engine
+        // answers: the label must never show the PREVIOUS query's "3/17"
+        // over the new one's matches while findAllAsync is still working.
+        findMatches = null
         activeSession?.findInPage(query)
     }
 
@@ -3449,6 +3472,9 @@ class BrowserViewModel(
 
     fun clearFindInPage() {
         activeSession?.clearFindMatches()
+        // Closing the bar ends the search — leaving the count alive would let
+        // a reopened bar answer with a number that no longer has highlights.
+        findMatches = null
     }
 
     // ---------- Reader mode ----------

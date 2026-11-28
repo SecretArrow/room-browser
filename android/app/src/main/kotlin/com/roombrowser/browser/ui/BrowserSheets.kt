@@ -919,6 +919,7 @@ private fun ShieldStat(label: String, value: Int) {
 /** Find-in-page bar. */
 @Composable
 fun FindInPageBar(
+    matches: Pair<Int, Int>?,
     onFind: (String) -> Unit,
     onNext: (String) -> Unit,
     onPrevious: (String) -> Unit,
@@ -927,6 +928,9 @@ fun FindInPageBar(
     val extras = LocalRoomExtras.current
     val haptics = rememberRoomHaptics()
     var query by remember { mutableStateOf("") }
+    // The engine reports 0-based position; the label shows 1-based — "0/17"
+    // reads as an error, "1/17" reads as where you are.
+    val (activeMatch, matchCount) = matches ?: (0 to 0)
     Column(
         Modifier
             .fillMaxWidth()
@@ -949,9 +953,25 @@ fun FindInPageBar(
                 },
                 placeholder = { Text("Find in page") },
                 singleLine = true,
+                // Zero matches IS an error state — the user is searching for
+                // something the page does not contain, and every browser
+                // marks that with the error color so the query can be fixed.
+                isError = query.isNotBlank() && matchCount == 0,
                 shape = RoundedCornerShape((extras.radius * 0.75f).dp),
                 modifier = Modifier.weight(1f)
             )
+            // "3/17": position and total, the answer every find bar owes.
+            // Shown only once the engine has answered (matches != null):
+            // "0/0" while a search is in flight would claim a miss that has
+            // not been established.
+            if (query.isNotBlank() && matches != null) {
+                Text(
+                    if (matchCount > 0) "${activeMatch + 1}/$matchCount" else "0/0",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = extras.textSecondary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
             // Empty query has nothing to navigate between: the arrows stay
             // enabled-looking-but-dead otherwise, which reads as broken.
             IconButton(

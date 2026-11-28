@@ -2307,6 +2307,18 @@ internal class WebViewEngineSession(
         configure(profile)
         webView.webViewClient = webViewClient
         webView.webChromeClient = webChromeClient
+        // The find bar's "3/17" answer. WebView's FindListener fires with the
+        // match count after every findAllAsync; the stepping itself is driven
+        // from the app side (window.find), so the listener only reports the
+        // count. Registered here, beside the clients, because the view
+        // instance is final — the one created above is the one that reports.
+        webView.setFindListener { activeMatchIndex, matchCount ->
+            listener?.onFindResult(
+                this@WebViewEngineSession,
+                activeMatchIndex,
+                matchCount
+            )
+        }
         webView.addJavascriptInterface(vaultPageBridge, WebViewPageChannels.VAULT_INTERFACE)
         webView.addJavascriptInterface(walletPageBridge, WebViewPageChannels.WALLET_INTERFACE)
         webView.addJavascriptInterface(consolePageBridge, WebViewPageChannels.CONSOLE_INTERFACE)

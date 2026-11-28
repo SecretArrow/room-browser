@@ -680,6 +680,7 @@ fun BrowserScreen(
 
     if (showFindBar) {
         FindInPageBar(
+            matches = viewModel.findMatches,
             onFind = { viewModel.findInPage(it) },
             onNext = { viewModel.findInPageNavigate(true, it) },
             onPrevious = { viewModel.findInPageNavigate(false, it) },
