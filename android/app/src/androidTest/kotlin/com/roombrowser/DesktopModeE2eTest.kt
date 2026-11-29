@@ -37,6 +37,12 @@ class DesktopModeE2eTest {
 
     private val userAgentByPath = ConcurrentHashMap<String, String>()
 
+    /**
+     * Requests SEEN per path — the map above keeps only the LAST user agent
+     * (same key, overwritten), so "the reload happened" needs its own count.
+     */
+    private val hitsByPath = ConcurrentHashMap<String, Int>()
+
     private val tag = (System.currentTimeMillis() % 100000).toString()
     private val profileName = "E2EDesktop$tag"
     private val switchTitle = "Request desktop site by default"
@@ -50,6 +56,7 @@ class DesktopModeE2eTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = (request.path ?: "").substringBefore('?')
                 userAgentByPath[path] = request.getHeader("User-Agent").orEmpty()
+                hitsByPath[path] = (hitsByPath[path] ?: 0) + 1
                 return MockResponse()
                     .setHeader("Content-Type", "text/html; charset=utf-8")
                     .setBody("<!DOCTYPE html><html><body><h1>ROOM-DESKTOP-MODE-E2E</h1></body></html>")
@@ -435,7 +442,7 @@ class DesktopModeE2eTest {
         assertTrue(
             "The post-toggle reload must carry the desktop identity\n${uiTree()}",
             waitUntil(40_000) {
-                userAgentByPath.count { it.key == "/one" } > 1 &&
+                (hitsByPath["/one"] ?: 0) > 1 &&
                     userAgentByPath["/one"]!!.contains(desktopMarker)
             }
         )
@@ -449,7 +456,7 @@ class DesktopModeE2eTest {
         assertTrue(
             "The post-toggle-off reload must carry the mobile identity\n${uiTree()}",
             waitUntil(40_000) {
-                userAgentByPath.count { it.key == "/one" } > 2 &&
+                (hitsByPath["/one"] ?: 0) > 2 &&
                     !userAgentByPath["/one"]!!.contains(desktopMarker)
             }
         )
@@ -458,7 +465,7 @@ class DesktopModeE2eTest {
         launchEngineAt("$base/one", profileId)
         assertTrue(
             "The relaunched engine must ask again under the stored mobile identity",
-            waitUntil(40_000) { userAgentByPath.count { it.key == "/one" } > 3 }
+            waitUntil(40_000) { (hitsByPath["/one"] ?: 0) > 3 }
         )
         assertTrue(
             "A stored mobile answer must survive relaunch (saw '${userAgentByPath["/one"]}')",
