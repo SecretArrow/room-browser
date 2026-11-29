@@ -247,15 +247,20 @@ class BrowserViewModel(
 
     /**
      * The long-pressed link awaiting the user's context-menu choice, or null
-     * when no menu is up. The engine supplies the pair (target URL + anchor
-     * text) from its hit test; the sheet is built from it and every choice
-     * re-enters through loadUrl/download/clipboard, so the state is material
-     * rather than a command.
+     * when no menu is up. The engine supplies the pair (target URL + the
+     * image's own src when the hit involved a picture) from its hit test; the
+     * sheet is built from it and every choice re-enters through
+     * loadUrl/download/clipboard, so the state is material rather than a
+     * command.
      */
     var linkMenu by mutableStateOf<LinkMenu?>(null)
 
-    /** Menu material for a long-pressed link (see [linkMenu]). */
-    data class LinkMenu(val url: String, val text: String)
+    /**
+     * Menu material for a long-pressed link (see [linkMenu]). [image] is
+     * blank for a plain text link and equal to [url] for a bare image — the
+     * image rows show only when there is a distinct picture to act on.
+     */
+    data class LinkMenu(val url: String, val image: String)
 
     /**
      * Short identity for THIS ViewModel, carried on every RoomNav line.
@@ -1400,9 +1405,9 @@ class BrowserViewModel(
          * every choice re-enters through loadUrl/download/copy, so the menu
          * adds no new trust path.
          */
-        override fun onLinkLongPressed(session: EngineSession, url: String, text: String) {
+        override fun onLinkLongPressed(session: EngineSession, url: String, image: String) {
             if (session !== activeSession) return
-            linkMenu = LinkMenu(url, text)
+            linkMenu = LinkMenu(url, image)
         }
 
         override fun openNewWindow(session: EngineSession, url: String) {
@@ -3065,6 +3070,17 @@ class BrowserViewModel(
     private fun cookieStringFor(url: String): String? = runBlocking(Dispatchers.Main.immediate) {
         tabManager.liveEngineSessions()
             .firstNotNullOfOrNull { runCatching { it.engine?.cookiesFor(url) }.getOrNull() }
+    }
+
+    /**
+     * The link context menu's "Open in background tab": the tab lands in the
+     * strip WITHOUT taking the screen — the reading tab keeps both the
+     * surface and [activeTabId] (see [openNewTab]'s activate flag). A row
+     * that called [loadUrl] with newTab=true instead hijacked the screen
+     * exactly like "Open in new tab", which is what shipped first.
+     */
+    fun openLinkInBackgroundTab(url: String) {
+        viewModelScope.launch { openNewTab(url, activate = false) }
     }
 
     /**

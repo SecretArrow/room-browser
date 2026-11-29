@@ -2302,6 +2302,31 @@ internal class WebViewEngineSession(
      * the clients, then the native page bridges, then the download
      * listener.
      */
+    /**
+     * The reply [WebView.requestFocusNodeHref] sends when the page answers:
+     * `url` is the anchor wrapped around the hit, `src` the picture, `title`
+     * the (often absent) title attribute. Legacy — present since API 1 — and
+     * still the one non-JavaScript way to learn what a linked picture points
+     * to, which is exactly why Chrome resolves image links with it.
+     */
+    private val focusNodeHrefHandler = object : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(message: Message) {
+            if (closed) return
+            val bundle = message.data ?: return
+            val link = bundle.getString("url").orEmpty()
+            val image = bundle.getString("src").orEmpty()
+            // A reply with neither is a page that answered nothing: no menu,
+            // rather than one raised on an empty target.
+            fireLinkMenu(link.ifBlank { image }, image)
+        }
+    }
+
+    private fun fireLinkMenu(url: String, image: String) {
+        if (url.isNotBlank()) {
+            listener?.onLinkLongPressed(this@WebViewEngineSession, url, image)
+        }
+    }
+
     init {
         webView.isFocusable = true
         configure(profile)
@@ -2354,29 +2379,36 @@ internal class WebViewEngineSession(
         // Long-press on a link/image: the platform's own hit test. Returning
         // true CLAIMS the gesture, which suppresses WebView's legacy
         // text-selection path for links (no orphaned selection flash before
-        // our sheet). SRC_IMAGE/IMAGE with extra hits behind -- the anchor
-        // around a linked picture -- resolves the LINK extra for the target
-        // URL (Chrome resolves the anchor the same way).
+        // our sheet). WHAT EACH TYPE CARRIES is [WebViewHitTestRouting]'s
+        // answer, not a guess: a linked picture's extra is the IMAGE src, and
+        // the link it points to resolves asynchronously below.
         webView.setOnLongClickListener {
             val hit = webView.hitTestResult
-            val raw = hit.extra ?: ""
-            val link = when (hit.type) {
-                WebView.HitTestResult.SRC_ANCHOR_TYPE,
-                WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE,
-                WebView.HitTestResult.IMAGE_TYPE -> raw
-                else -> ""
+            val raw = hit.extra.orEmpty()
+            when (WebViewHitTestRouting.kind(hit.type)) {
+                // A text link's extra IS its target; nothing to resolve.
+                WebViewHitTestRouting.Kind.LINK -> fireLinkMenu(raw, "")
+                // A bare image: the menu's target IS the asset, and the image
+                // slot rides along so the sheet can offer save / copy rows.
+                WebViewHitTestRouting.Kind.IMAGE -> fireLinkMenu(raw, raw)
+                WebViewHitTestRouting.Kind.LINKED_IMAGE -> {
+                    // The hit test's extra for a linked picture is the IMAGE
+                    // src -- handing it to the menu as the "link" would open
+                    // the picture instead of the page it points to. The
+                    // anchor's real target comes only from
+                    // requestFocusNodeHref's async reply ("url" = the link,
+                    // "src" = the image): the same non-JavaScript resolution
+                    // Chrome performs. No reply, no menu -- silence beats a
+                    // menu that opens the wrong document.
+                    val message = Message.obtain(focusNodeHrefHandler)
+                    message.data = Bundle()
+                    webView.requestFocusNodeHref(message)
+                }
+                // Plain text (selection), editable fields, everything else:
+                // not the menu's material, and the default handling stands.
+                WebViewHitTestRouting.Kind.PASS -> return@setOnLongClickListener false
             }
-            if (link.isNotBlank()) {
-                // The anchor text travels with the hit for TEXT hits only;
-                // the image variants carry the URL as their extra and have
-                // no label to offer. Resolving an image link's label would
-                // mean querying the DOM, which the hit test already did.
-                val label = if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) raw else ""
-                listener?.onLinkLongPressed(this@WebViewEngineSession, link, label)
-                true
-            } else {
-                false
-            }
+            true
         }
     }
 
@@ -2672,6 +2704,45 @@ internal object WebViewStockUserAgent {
         val value = settings.userAgentString.orEmpty()
         captured = value
         return value
+    }
+}
+
+/**
+ * What a platform hit-test type means for the link context menu.
+ *
+ * The mapping is ITS OWN OBJECT, unit-tested, because it is exactly where a
+ * rewrite goes wrong: the three image/link constants look interchangeable in
+ * a `when` and are not. WebView's `hitTestResult.extra` carries the ANCHOR
+ * target for [WebView.HitTestResult.SRC_ANCHOR_TYPE] and the IMAGE src for
+ * [WebView.HitTestResult.IMAGE_TYPE] and
+ * [WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE] — a menu built on the raw
+ * extra alone opens the picture where the user asked for the page it points
+ * to (the shipped bug).
+ */
+internal object WebViewHitTestRouting {
+
+    enum class Kind {
+        /** A text link. The extra IS the target URL; no resolution needed. */
+        LINK,
+
+        /** A bare image. The extra IS the asset; menu target and image slot agree. */
+        IMAGE,
+
+        /**
+         * A picture wrapped in a link. The extra is the IMAGE src; the link
+         * around it resolves only through `requestFocusNodeHref`.
+         */
+        LINKED_IMAGE,
+
+        /** Plain text (selection), editable fields, everything else: no menu. */
+        PASS
+    }
+
+    fun kind(type: Int): Kind = when (type) {
+        WebView.HitTestResult.SRC_ANCHOR_TYPE -> Kind.LINK
+        WebView.HitTestResult.IMAGE_TYPE -> Kind.IMAGE
+        WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> Kind.LINKED_IMAGE
+        else -> Kind.PASS
     }
 }
 

@@ -493,19 +493,27 @@ interface EngineSessionListener {
     ) {}
 
     /**
-     * The user long-pressed a link (or an image with a link) in the page.
+     * The user long-pressed a link (or an image, or an image with a link) in
+     * the page.
      *
      * The WebView edition implements this from the platform's long-press +
-     * hit-test; an edition with no such notion does not implement it, and the
-     * absence is honest (no context menu there) rather than a silent default
-     * that looks like a working feature.
+     * hit-test, resolving a linked picture's ANCHOR through
+     * `requestFocusNodeHref` (the hit test's own extra for that type is the
+     * image src, not the link); an edition with no such notion does not
+     * implement it, and the absence is honest (no context menu there) rather
+     * than a silent default that looks like a working feature.
      *
-     * [url] is the hit's target URL and [text] is its anchor text, which may
-     * be blank (image links). Both are PAGE-CONTROLLED values: the host must
-     * treat them exactly as it treats a clicked URL (the navigation callback
-     * is the trust anchor for what is loaded; this is the menu's material).
+     * [url] is the URL the menu should open: the anchor's target for a link
+     * or a linked picture, the asset itself for a bare image. [image] is the
+     * picture's own src when the hit involved one — equal to [url] for a bare
+     * image, blank for a plain text link — so a host can offer "Save image"
+     * without parsing file extensions. Both are PAGE-CONTROLLED values: the
+     * host must treat them exactly as it treats a clicked URL (the navigation
+     * callback is the trust anchor for what is loaded; this is the menu's
+     * material). The platform hit test carries NO anchor text, so none is
+     * reported — a menu row that needed it would have to fake it.
      */
-    fun onLinkLongPressed(session: EngineSession, url: String, text: String) {}
+    fun onLinkLongPressed(session: EngineSession, url: String, image: String) {}
 
     /**
      * The page asked for the user's location. [origin] may be null when the

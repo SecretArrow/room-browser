@@ -237,12 +237,14 @@ class RoomSessionListener(
         fun openNewWindow(session: EngineSession, url: String)
 
         /**
-         * The user long-pressed a link in the page [session] is showing.
-         * [url] and [text] are page-controlled menu material (the engine
-         * supplied them from its hit test); a click on the menu re-enters
-         * through loadUrl/download, so nothing here is executed directly.
+         * The user long-pressed a link or image in the page [session] is
+         * showing. [url] and [image] are page-controlled menu material (the
+         * engine supplied them from its hit test — [image] is the picture's
+         * own src when the hit involved one, blank for a plain text link); a
+         * click on the menu re-enters through loadUrl/download, so nothing
+         * here is executed directly.
          */
-        fun onLinkLongPressed(session: EngineSession, url: String, text: String)
+        fun onLinkLongPressed(session: EngineSession, url: String, image: String)
         fun openInNewTab(url: String, isPrivate: Boolean)
 
         /**
@@ -657,8 +659,8 @@ class RoomSessionListener(
      * built from engine-supplied values and a click on it re-enters through
      * the normal navigation path -- no new trust is created by this pass-through.
      */
-    override fun onLinkLongPressed(session: EngineSession, url: String, text: String) {
-        callbacks.onLinkLongPressed(session, url, text)
+    override fun onLinkLongPressed(session: EngineSession, url: String, image: String) {
+        callbacks.onLinkLongPressed(session, url, image)
     }
 }
 

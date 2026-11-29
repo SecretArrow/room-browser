@@ -480,12 +480,15 @@ private fun addShortcutToHomeScreen(context: android.content.Context, viewModel:
  * Context sheet for a long-pressed link — Chrome's tap-hold menu.
  *
  * The material is [BrowserViewModel.linkMenu]: the engine's hit-test pair
- * (target URL + anchor text). The sheet EXECUTES NOTHING directly — every
- * choice re-enters through the ViewModel's normal paths (loadUrl for the
- * opens, download() for the save, clipboard for the copies), so the menu
- * is material, not a new trust path. The URL is shown in full (a
- * truncated one is what a user clicks past); the anchor text rides along
- * for the "Copy text" row when the hit carried one.
+ * (target URL + the image's own src when the hit involved a picture). The
+ * sheet EXECUTES NOTHING directly — every choice re-enters through the
+ * ViewModel's normal paths (loadUrl for the opens, download() for the saves,
+ * clipboard for the copies), so the menu is material, not a new trust path.
+ * The URL is shown in full (a truncated one is what a user clicks past).
+ *
+ * The platform hit test carries NO anchor text, so there is no "copy link
+ * text" row: the only value the old one could offer was the URL wearing a
+ * label it does not own.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -530,26 +533,18 @@ fun LinkContextSheet(
                 viewModel.loadUrl(menu.url, newTab = true); close()
             }
             SheetAction(Icons.Filled.Tab, "Open in background tab") {
-                // Same-tab URL spoofing guard: a background open from the
-                // PAGE'S OWN link list is a user gesture on real material.
-                viewModel.loadUrl(menu.url, newTab = true); close()
+                // The REAL background open: the tab lands in the strip, the
+                // reading tab keeps the screen. This row used to call the
+                // same loadUrl(newTab = true) the row above it did — a
+                // foreground hijack wearing a background label.
+                viewModel.openLinkInBackgroundTab(menu.url); close()
             }
             SheetAction(Icons.Filled.VisibilityOff, "Open in private tab") {
                 viewModel.loadUrl(menu.url, newTab = true, isPrivate = true); close()
             }
-            if (menu.text.isNotBlank()) {
-                SheetSectionLabel("Copy")
-                SheetAction(Icons.Filled.ContentCopy, "Copy link address") {
-                    copyToClipboard(menu.url); close()
-                }
-                SheetAction(Icons.Filled.Link, "Copy anchor text") {
-                    copyToClipboard(menu.text); close()
-                }
-            } else {
-                SheetSectionLabel("Copy")
-                SheetAction(Icons.Filled.ContentCopy, "Copy link address") {
-                    copyToClipboard(menu.url); close()
-                }
+            SheetSectionLabel("Copy")
+            SheetAction(Icons.Filled.ContentCopy, "Copy link address") {
+                copyToClipboard(menu.url); close()
             }
             SheetSectionLabel("More")
             SheetAction(Icons.Filled.Share, "Share link") {
@@ -573,12 +568,28 @@ fun LinkContextSheet(
                 )
                 close()
             }
-            // A long-press on an image link is also a quick "open the image
-            // itself" — the hit test resolved the anchor, the direct asset
-            // is one sheet action away.
-            if (menu.url.matches(Regex(".*\\.(png|jpe?g|gif|webp|bmp|svg)(\\?.*)?$", RegexOption.IGNORE_CASE))) {
+            // The picture's own rows — the engine resolved the image slot
+            // from the hit test (the anchor for a linked picture, the asset
+            // for a bare one), not a file-extension guess. "Open image" only
+            // when the asset is NOT already the menu's target, else it would
+            // duplicate "Open in new tab" on a bare image.
+            if (menu.image.isNotBlank() && menu.image != menu.url) {
+                SheetSectionLabel("Image")
                 SheetAction(Icons.Filled.Public, "Open image") {
-                    viewModel.loadUrl(menu.url, newTab = false); close()
+                    viewModel.loadUrl(menu.image, newTab = true); close()
+                }
+                SheetAction(Icons.Filled.ContentCopy, "Copy image address") {
+                    copyToClipboard(menu.image); close()
+                }
+                SheetAction(Icons.Filled.Download, "Save image") {
+                    val name = com.roombrowser.browser.engine.DownloadEngine.guessFileName(
+                        menu.image, null, ""
+                    )
+                    viewModel.download(
+                        menu.image, name, "",
+                        userAgent = null, contentLength = -1, referer = viewModel.pageState.url
+                    )
+                    close()
                 }
             }
         }
