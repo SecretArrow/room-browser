@@ -393,4 +393,76 @@ class DesktopModeE2eTest {
         )
         device.waitForIdle(200)
     }
+
+    /**
+     * THE PER-SITE TOGGLE — the Page Actions "Desktop site" entry. This is
+     * the path the shipped bug lived on: the toggle wrote the row, then a
+     * stale-snapshot race re-applied the OLD answer over the engine the same
+     * moment, and no reload ever re-fetched the page under the new identity.
+     * The test walks the real UI (sheet entry, server-observed UA) and then
+     * re-launches to prove the stored answer survives a fresh engine.
+     */
+    @Test
+    fun per_site_toggle_serves_desktop_then_mobile_and_the_answer_survives_relaunch() {
+        val base = server.url("/").toString().trimEnd('/')
+
+        assertTrue("Engine must come up on a fresh profile", bootstrapFreshProfile())
+        val storedProfile = readStoredProfile()
+        assertTrue(
+            "The freshly created profile must be readable from the database\n${uiTree()}",
+            storedProfile != null
+        )
+        val profileId = storedProfile!!.first
+
+        launchEngineAt("$base/one", profileId)
+        assertTrue(
+            "The server must receive the pre-toggle request",
+            waitUntil(40_000) { userAgentByPath.containsKey("/one") }
+        )
+        val beforeUa = userAgentByPath["/one"].orEmpty()
+        assertTrue(
+            "The pre-toggle request must carry the mobile identity (saw '$beforeUa')",
+            beforeUa.contains("Android")
+        )
+
+        // Flip the sheet toggle ON through the real UI.
+        assertTrue(
+            "The desktop-site sheet entry must be reachable\n${uiTree()}",
+            openSheetEntry("Desktop site: OFF") { true }
+        )
+        // The toggle reloads under the new identity: the same path is asked
+        // again, and the SECOND answer must be the desktop one.
+        assertTrue(
+            "The post-toggle reload must carry the desktop identity\n${uiTree()}",
+            waitUntil(40_000) {
+                userAgentByPath.count { it.key == "/one" } > 1 &&
+                    userAgentByPath["/one"]!!.contains(desktopMarker)
+            }
+        )
+
+        // Flip it back OFF: the same race used to stick the engine on
+        // desktop here too -- the sheet said OFF, the wire stayed Windows.
+        assertTrue(
+            "The desktop-site sheet entry must be reachable again\n${uiTree()}",
+            openSheetEntry("Desktop site: ON") { true }
+        )
+        assertTrue(
+            "The post-toggle-off reload must carry the mobile identity\n${uiTree()}",
+            waitUntil(40_000) {
+                userAgentByPath.count { it.key == "/one" } > 2 &&
+                    !userAgentByPath["/one"]!!.contains(desktopMarker)
+            }
+        )
+
+        // RELAUNCH: the stored answer must ride a fresh engine from birth.
+        launchEngineAt("$base/one", profileId)
+        assertTrue(
+            "The relaunched engine must ask again under the stored mobile identity",
+            waitUntil(40_000) { userAgentByPath.count { it.key == "/one" } > 3 }
+        )
+        assertTrue(
+            "A stored mobile answer must survive relaunch (saw '${userAgentByPath["/one"]}')",
+            !userAgentByPath["/one"]!!.contains(desktopMarker)
+        )
+    }
 }

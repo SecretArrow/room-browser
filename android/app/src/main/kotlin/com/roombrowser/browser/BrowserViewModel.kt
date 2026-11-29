@@ -1914,6 +1914,12 @@ class BrowserViewModel(
                     // state loss on reselect).
                     tabs.firstOrNull { it.id == targetId }?.let { tabManager.ensureSession(it) }
                     tabManager.attachEngine(targetId, engine)
+                    // A stored per-site desktop answer for the new destination
+                    // must ride the engine before the first request — the
+                    // omnibox navigation is the one path that can land on an
+                    // already-visited host with a fresh engine.
+                    tabs.firstOrNull { it.id == targetId }
+                        ?.let { applySiteSettingsAtEngineBirth(engine, it) }
                 }
                 // CI 36833914913 (Tabs + Wallet, both omnibox loads on a
                 // start-page tab): the navigation used to start on an engine
@@ -2246,6 +2252,12 @@ class BrowserViewModel(
             // created BEFORE the attach — an untracked engine was why young
             // tabs reloaded (and leaked) instead of switching cleanly.
             val session = createSession(entity.id, entity.isPrivate)
+            // A host this profile already answered desktop-mode for (the
+            // sheet toggle persists per host, and a "open in new tab" from a
+            // desktop page lands on the same host): the identity must be on
+            // the engine before the first request, exactly as engineFor
+            // does on the reselect path.
+            applySiteSettingsAtEngineBirth(session, entity)
             activeSession = session
             tabManager.ensureSession(entity)
             tabManager.attachEngine(entity.id, session)
@@ -2378,7 +2390,15 @@ class BrowserViewModel(
             isPrivate = tab.isPrivate,
             isHomepage = tab.url == "about:home",
             loading = false,
-            desktopMode = false
+            // The STORED per-site answer, read synchronously from the
+            // snapshot: the sheet's "Desktop site: ON/OFF" label reads this
+            // field, and a hardcoded false had it lie for every desktop tab
+            // until the async apply landed (and lie forever when the stored
+            // answer was null). The profile default is the honest fallback
+            // for a host with no row.
+            desktopMode = UrlIntelligence.hostOf(tab.url)
+                ?.let { siteSettingsSnapshot[it]?.desktopMode }
+                ?: profile.settings.desktopModeDefault
         )
         // Same reason as openNewTab: the error surface belongs to the tab that
         // produced it. A tab whose own engine then fails re-reports through
@@ -2429,6 +2449,10 @@ class BrowserViewModel(
         if (live != null) return live
         if (networkGate.value) return null
         val session = createSession(tab.id, tab.isPrivate)
+        // The stored per-site identity rides the session from birth, BEFORE
+        // the restore/fallback navigation below -- a desktop-mode tab's
+        // engine must never send its first request as a phone.
+        applySiteSettingsAtEngineBirth(session, tab)
         tabManager.ensureSession(tab)
         tabManager.attachEngine(tab.id, session)
         val saved = tabManager.engineState(tab.id)
@@ -2452,6 +2476,28 @@ class BrowserViewModel(
             if (!restored) session.loadUri(tab.url)
         }
         return session
+    }
+
+    /**
+     * The per-site answers a NEWLY CREATED engine must be born with, read
+     * synchronously from the already-loaded snapshot: a stored desktop-mode
+     * ON for the tab's host has to be on the session BEFORE the restore or
+     * fallback navigation below runs, or the first request of a reopened
+     * desktop tab sails out with the mobile identity.
+     *
+     * Null-safe both ways: no snapshot entry yet, or a host with no stored
+     * answer (the desktopMode column is nullable and null means "profile
+     * default") leaves the session exactly as [ProfileEngine.createSession]
+     * configured it. Called only on the engine-CREATION path -- a LIVE
+     * engine already carries its identity, and re-answering here would fight
+     * [applyCurrentSiteSettings].
+     */
+    private fun applySiteSettingsAtEngineBirth(session: EngineSession, tab: TabEntity) {
+        val stored = UrlIntelligence.hostOf(tab.url)
+            ?.let { siteSettingsSnapshot[it]?.desktopMode }
+            ?: return
+        if (stored == profile.settings.desktopModeDefault) return
+        ProfileEngine.applyDesktopMode(session, profile, stored)
     }
 
     /**
@@ -3163,7 +3209,12 @@ class BrowserViewModel(
             val existing = browserRepo.siteSetting(profileId, host)
                 ?: SiteSettingEntity(profileId = profileId.value, host = host)
             browserRepo.upsertSiteSetting(transform(existing))
-            loadSiteSettingsSnapshot()
+            // INSIDE the coroutine and AWAITED: this used to be a fire-and-
+            // forget launch, so applyCurrentSiteSettings() below ran against
+            // the snapshot's PREVIOUS value and wrote the just-flipped
+            // desktop-mode state straight back off the session -- a toggle
+            // that answered "ON" and served the mobile page anyway.
+            reloadSiteSettingsSnapshot()
             applyCurrentSiteSettings()
             refreshShields()
         }
@@ -3202,9 +3253,24 @@ class BrowserViewModel(
         val host = UrlIntelligence.hostOf(pageState.url) ?: return
         val setting = siteSettingsSnapshot[host] ?: return
         val session = activeSession ?: return
-        setting.desktopMode?.let {
-            ProfileEngine.applyDesktopMode(session, profile, it)
-            pageState = pageState.copy(desktopMode = it)
+        setting.desktopMode?.let { stored ->
+            // NO-OP GUARD. selectTab() resets pageState.desktopMode to false
+            // and then routes through here to restore the stored answer, so
+            // this member runs with (stored=true, pageState=false) on every
+            // switch back to a desktop tab -- and the previous unconditional
+            // apply + missing reload meant the session's USER AGENT was
+            // reset while the page was never re-fetched: the sheet said ON,
+            // the wire still served mobile. Apply only when the two disagree
+            // in the ENGINE'S view, and reload so the new identity is what
+            // actually fetches the page.
+            if (stored == pageState.desktopMode) return
+            ProfileEngine.applyDesktopMode(session, profile, stored)
+            pageState = pageState.copy(desktopMode = stored)
+            // The identity changed on a session that already holds a page:
+            // without a reload the stored answer takes effect on whatever
+            // navigation happens to come next, which is exactly the "toggle
+            // does nothing" the per-site desktop mode shipped as.
+            session.reload()
         }
         // KNOWN GAP, REPORTED RATHER THAN FAKED. Two per-site overrides were
         // applied here and have no facade counterpart: `jsEnabled` (a
@@ -3216,14 +3282,22 @@ class BrowserViewModel(
     }
 
     private fun loadSiteSettingsSnapshot() {
-        viewModelScope.launch {
-            siteSettingsSnapshot = browserRepo.allSiteSettings(profileId).associateBy { it.host }
-            // The snapshot IS the engine-side filter's exemption list, so the
-            // two are refreshed together and cannot disagree: a site the user
-            // just turned shields off for is exempt on the next request, not
-            // on the next launch.
-            pushResourceFilter()
-        }
+        viewModelScope.launch { reloadSiteSettingsSnapshot() }
+    }
+
+    /**
+     * The snapshot reload as a [kotlinx.coroutines.suspend] member so a
+     * caller that just WROTE a setting can await the fresh read before it
+     * acts on it -- the fire-and-forget launch used to race the writer's
+     * own apply against a stale snapshot (see [setSiteSetting]).
+     */
+    private suspend fun reloadSiteSettingsSnapshot() {
+        siteSettingsSnapshot = browserRepo.allSiteSettings(profileId).associateBy { it.host }
+        // The snapshot IS the engine-side filter's exemption list, so the
+        // two are refreshed together and cannot disagree: a site the user
+        // just turned shields off for is exempt on the next request, not
+        // on the next launch.
+        pushResourceFilter()
     }
 
     /**
@@ -3604,6 +3678,9 @@ class BrowserViewModel(
         val newValue = !pageState.desktopMode
         ProfileEngine.applyDesktopMode(session, profile, newValue)
         pageState = pageState.copy(desktopMode = newValue)
+        // setSiteSetting -> applyCurrentSiteSettings now sees pageState
+        // already at newValue, so its no-op guard skips the redundant
+        // apply+reload -- the explicit reload below is the only one.
         setSiteSetting { it.copy(desktopMode = newValue) }
         session.reload()
     }
