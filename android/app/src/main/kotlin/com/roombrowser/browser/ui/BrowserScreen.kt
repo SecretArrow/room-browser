@@ -691,6 +691,19 @@ fun BrowserScreen(
         )
     }
 
+    // The narration bar rides the same window-top-level slot as the find
+    // bar: visible wherever the user is in this screen, closed only by its
+    // own Stop (or a natural finish) — switching tabs does not kill it,
+    // because it reads a SNAPSHOT of the page it was started on.
+    viewModel.narration?.let { state ->
+        ReadAloudBar(
+            state = state,
+            onPause = { viewModel.pauseReadAloud() },
+            onResume = { viewModel.resumeReadAloud() },
+            onStop = { viewModel.stopReadAloud() }
+        )
+    }
+
     if (showTranslateDialog) {
         TranslateDialog(
             viewModel = viewModel,

@@ -3517,6 +3517,47 @@ class BrowserViewModel(
         findMatches = null
     }
 
+    // ---------- Read aloud ----------
+
+    /**
+     * Lazy: the TTS engine boots asynchronously and stays resident for the
+     * process, so users who never open "Read aloud" must never pay for it.
+     * Constructed on the main thread — the engine's callbacks land there too,
+     * which is what makes the Compose-state writes in [narration] legal.
+     */
+    private val narrator: PageNarrator by lazy {
+        PageNarrator(getApplication()) { state -> narration = state }
+    }
+
+    /** Non-null while narration is live — the ReadAloudBar's whole world. */
+    var narration by mutableStateOf<PageNarrator.State?>(null)
+        private set
+
+    /**
+     * Grab the ACTIVE page's text and read it. The snapshot, not a live feed:
+     * TTS cannot follow the page scrolling in, and a fixed text is what makes
+     * the chunk progress stable while the user browses elsewhere in the app.
+     */
+    fun startReadAloud() {
+        val session = activeSession ?: return
+        session.evaluateJs("document.body ? (document.body.innerText || '') : ''") { raw ->
+            val text = decodeEvaluatedString(raw).replace(Regex("\\s+"), " ").trim()
+            // A blank answer (error page, PDF shell, an engine that lost the
+            // document) must not start a bar that reads nothing.
+            if (text.length < 40) {
+                emitMessage("Read aloud: this page has no readable text")
+                return@evaluateJs
+            }
+            narrator.start(text)
+        }
+    }
+
+    fun pauseReadAloud() = narrator.pause()
+
+    fun resumeReadAloud() = narrator.resume()
+
+    fun stopReadAloud() = narrator.stop()
+
     // ---------- Reader mode ----------
 
     data class ReaderContent(
@@ -4293,6 +4334,9 @@ class BrowserViewModel(
         // Per-tab engines must not outlive the ViewModel's scope.
         runCatching { destroyAllWebViews() }
         if (::downloadEngine.isInitialized) downloadEngine.shutdown()
+        // The TTS engine is process-resident; releasing it here keeps a dead
+        // screen from owning the audio device.
+        if (narration != null) runCatching { narrator.shutdown() }
         super.onCleared()
     }
 

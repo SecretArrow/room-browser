@@ -60,7 +60,9 @@ import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.QuestionAnswer
@@ -72,9 +74,11 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -372,6 +376,10 @@ fun PageActionsSheet(
             SheetSectionLabel("This page")
             SheetAction(Icons.Filled.FindInPage, "Find in page") { onShowFindBar() }
             SheetAction(Icons.Filled.Language, "Translate") { onTranslate() }
+            SheetAction(Icons.Filled.VolumeUp, "Read aloud") {
+                viewModel.startReadAloud()
+                onDismiss()
+            }
             SheetAction(Icons.Filled.DesktopWindows, if (viewModel.pageState.desktopMode) "Desktop site: ON" else "Desktop site: OFF") {
                 viewModel.toggleDesktopMode(); onDismiss()
             }
@@ -989,6 +997,83 @@ fun FindInPageBar(
                 enabled = query.isNotBlank()
             ) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Next match", tint = extras.icon) }
             IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close find bar", tint = extras.icon) }
+        }
+    }
+}
+
+/**
+ * Read-aloud bar: shows while the narrator is live, pauses/resumes the
+ * engine, and stops it. The bar mirrors FindInPageBar's placement (window
+ * top level, under the status bar) so both transient controls sit in one
+ * predictable spot.
+ */
+@Composable
+fun ReadAloudBar(
+    state: com.roombrowser.browser.PageNarrator.State,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onStop: () -> Unit
+) {
+    val extras = LocalRoomExtras.current
+    val haptics = rememberRoomHaptics()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            // Same top-level placement as the find bar: stay below the status
+            // bar and beside display cutouts.
+            .windowInsetsPadding(
+                WindowInsets.systemBars
+                    .union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+            )
+            .background(extras.surface.copy(alpha = 0.97f))
+            .padding(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Filled.VolumeUp,
+                contentDescription = null,
+                tint = extras.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                // Chunk progress: the honest granularity TTS pause offers.
+                // "3/17" reads the same way the find bar's count does, so the
+                // two bars feel like one family.
+                if (state.isPaused) "Paused — ${state.chunkIndex + 1}/${state.chunkCount}"
+                else "Read aloud — ${state.chunkIndex + 1}/${state.chunkCount}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = extras.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp)
+            )
+            IconButton(
+                onClick = {
+                    haptics.tick()
+                    if (state.isPaused) onResume() else onPause()
+                }
+            ) {
+                Icon(
+                    if (state.isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                    contentDescription = if (state.isPaused) "Resume reading aloud" else "Pause reading aloud",
+                    tint = extras.icon
+                )
+            }
+            IconButton(
+                onClick = {
+                    haptics.tick()
+                    onStop()
+                }
+            ) {
+                Icon(
+                    Icons.Filled.Stop,
+                    contentDescription = "Stop reading aloud",
+                    tint = extras.icon
+                )
+            }
         }
     }
 }
