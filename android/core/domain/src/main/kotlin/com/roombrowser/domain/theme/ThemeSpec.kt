@@ -148,7 +148,7 @@ object ThemeJson {
 
 object BuiltInThemes {
 
-    val DEFAULT_ID = "obsidian"
+    val DEFAULT_ID = "adwaita"
 
     /** Compact palette builder with sensible derivations. */
     private fun tc(
@@ -180,6 +180,34 @@ object BuiltInThemes {
         gradientStyle = gradientStyle, gradientDirection = gradientDirection
     )
 
+    /**
+     * GNOME's own language (gnome.org, Dec 2026): warm off-whites — never
+     * pure gray — with #3584E4 ("blue3", the suggested-action blue) as the
+     * accent, in BOTH palettes; dark surfaces from the site's dark scheme
+     * (#111 page, #241F31 purple-tinted panels). The signature look rides
+     * the LINEAR TL→BR gradient (the hero's blue fading toward transparent).
+     */
+    val adwaita = spec(
+        "adwaita", "Adwaita",
+        dark = tc(
+            bg = 0xFF111111, surface = 0xFF1C1C1E, alt = 0xFF2A2A2E,
+            primary = 0xFF62A0EA, secondary = 0xFF99C1F1,
+            text = 0xFFEEEEEE, text2 = 0xFF9A9A9A,
+            address = 0xFF1E1E20, tab = 0xFF161618, nav = 0xFF141416,
+            border = 0xFF383838
+        ),
+        light = tc(
+            bg = 0xFFEEEEEE, surface = 0xFFFFFEFF, alt = 0xFFF6F5F4,
+            primary = 0xFF1A5FB4, secondary = 0xFF3584E4,
+            text = 0xFF000000, text2 = 0xFF5E5C64,
+            address = 0xFFF6F5F4, tab = 0xFFFFFFFF, nav = 0xFFF2F2F0,
+            border = 0xFFDEDDDA
+        ),
+        gradientStyle = GradientStyle.LINEAR,
+        gradientDirection = GradientDirection.TL_BR
+    )
+
+    /** The 2026-launch violet identity, kept selectable. */
     val obsidian = spec(
         "obsidian", "Obsidian",
         dark = tc(
@@ -510,14 +538,14 @@ object BuiltInThemes {
     )
 
     val all: List<RoomThemeSpec> = listOf(
-        obsidian, arctic, ocean, emerald, midnight, aurora, sunset, cyber,
-        royal, sakura, forest, aqua, crimson, golden, slate, lavender,
+        adwaita, obsidian, arctic, ocean, emerald, midnight, aurora, sunset,
+        cyber, royal, sakura, forest, aqua, crimson, golden, slate, lavender,
         coffee, rose
     )
 
     fun byId(id: String): RoomThemeSpec? = all.firstOrNull { it.id == id }
 
-    fun default(): RoomThemeSpec = obsidian
+    fun default(): RoomThemeSpec = adwaita
 
     /**
      * Resolve a profile's persisted theme JSON (a full spec snapshot).

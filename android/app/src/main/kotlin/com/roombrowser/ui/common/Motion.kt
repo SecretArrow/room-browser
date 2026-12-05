@@ -8,14 +8,22 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 
 /**
@@ -53,6 +61,18 @@ object RoomMotion {
     fun <T> arrive(): SpringSpec<T> = spring(
         dampingRatio = Spring.DampingRatioLowBouncy,
         stiffness = Spring.StiffnessMediumLow
+    )
+
+    /**
+     * GNOME's `--slickease: cubic-bezier(.17,.89,.32,1.28)` — the site's
+     * signature overshoot curve, applied to the things a finger presses.
+     * Translated: a lightly-damped spring that settles fast, i.e. the same
+     * overshoot of [arrive] at nearly twice the stiffness, so a chip or row
+     * press feels like a click, not a wobble. Still finite (springs settle).
+     */
+    fun <T> press(): SpringSpec<T> = spring(
+        dampingRatio = 0.62f,
+        stiffness = Spring.StiffnessMedium
     )
 }
 
@@ -97,6 +117,29 @@ class RoomHaptics(private val view: View) {
         } else {
             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         }
+    }
+}
+
+/**
+ * Press feedback in GNOME's vocabulary: the pressed surface scales to
+ * 0.96 of itself, then springs back with the site's overshoot easing —
+ * the button GROWS on hover in the web language; on touch, the inverse
+ * is the equivalent, and a ripple never enters it. Honors reduced motion
+ * by snapping straight back.
+ */
+fun Modifier.pressScale(
+    interactionSource: InteractionSource,
+    reducedMotion: Boolean
+): Modifier = composed {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = if (reducedMotion) snap() else RoomMotion.press(),
+        label = "pressScale"
+    )
+    graphicsLayer {
+        scaleX = scale
+        scaleY = scale
     }
 }
 

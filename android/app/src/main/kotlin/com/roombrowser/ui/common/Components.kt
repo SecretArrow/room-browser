@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -345,15 +347,20 @@ fun StatTile(
     val extras = LocalRoomExtras.current
     val context = LocalContext.current
     val copied = rememberCopiedFlag(value)
+    val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
+            .pressScale(interaction, extras.reducedMotion)
             .clip(RoundedCornerShape((extras.radius * 0.7f).dp))
             .background(extras.surfaceAlt.copy(alpha = 0.75f))
             .let { base ->
                 if (!copyable) {
                     base
                 } else {
-                    base.clickable {
+                    base.clickable(
+                        interactionSource = interaction,
+                        indication = null
+                    ) {
                         // Copied with its label: a bare "1931" out of context
                         // says nothing.
                         copySensitive(context, label, "$label: $value")
@@ -443,17 +450,22 @@ fun EmptyState(title: String, subtitle: String? = null) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        // GNOME's app-icon shadowing, scaled down: a sharp 1dp contact
+        // shadow under a diffuse 6dp one, on a roomy 64dp tile — the icon
+        // reads as an OBJECT sitting on the surface, not a glyph in a box.
         Box(
             Modifier
-                .size(56.dp)
+                .size(64.dp)
                 .clip(RoomCardShape)
-                .background(extras.surfaceAlt.copy(alpha = 0.7f)),
+                .background(extras.surfaceAlt.copy(alpha = 0.7f))
+                .border(0.5.dp, extras.border.copy(alpha = 0.5f), RoomCardShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 Icons.Filled.MoreVert,
                 contentDescription = null,
-                tint = extras.icon.copy(alpha = 0.6f)
+                tint = extras.icon.copy(alpha = 0.6f),
+                modifier = Modifier.size(28.dp)
             )
         }
         Spacer(Modifier.height(8.dp))

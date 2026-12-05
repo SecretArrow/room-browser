@@ -9,6 +9,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -114,6 +115,7 @@ import com.roombrowser.domain.translate.PageTranslate
 import com.roombrowser.qr.QrCodeGenerator
 import com.roombrowser.ui.common.GlassBar
 import com.roombrowser.ui.common.LocalRoomExtras
+import com.roombrowser.ui.common.pressScale
 import com.roombrowser.ui.common.ProfileAvatar
 import com.roombrowser.ui.common.RoomBottomSheetShape
 import com.roombrowser.ui.common.RoomMotion
@@ -615,11 +617,15 @@ private fun SheetAction(
 ) {
     val extras = LocalRoomExtras.current
     val haptics = rememberRoomHaptics()
+    // GNOME's press vocabulary: the whole row shrinks 4% under the finger
+    // and springs back with the overshoot easing — no ripple in it.
+    val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
+            .pressScale(interaction, extras.reducedMotion)
             .clip(RoundedCornerShape((extras.radius * 0.7f).dp))
-            .clickable(enabled = enabled) {
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
                 haptics.tick()
                 onClick()
             }

@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -66,6 +67,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -90,6 +92,7 @@ import com.roombrowser.ui.common.RoomCard
 import com.roombrowser.ui.common.RoomCardShape
 import com.roombrowser.ui.common.RoomMotion
 import com.roombrowser.ui.common.StatTile
+import com.roombrowser.ui.common.pressScale
 import com.roombrowser.ui.common.rememberRoomHaptics
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -699,12 +702,23 @@ private fun Homepage(
         // below stays outside it: that is a safety message, not start-page content.
         if (settings.homepageEnabled) {
             if (settings.showClock) {
-                Text(
-                    greeting,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = extras.textPrimary
-                )
-                Spacer(Modifier.height(20.dp))
+                // GNOME.org's hero: the display weight (800) IS the visual
+                // signature, paired with the site's geometric triangle motif
+                // drawn in the accent at ~10% opacity — calm, airy, playful.
+                Box(Modifier.fillMaxWidth()) {
+                    GnomeTriangles(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .size(120.dp)
+                    )
+                    Text(
+                        greeting,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = extras.textPrimary,
+                        modifier = Modifier.padding(bottom = 20.dp)
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
             }
         }
         if (viewModel.pageState.isPrivate) {
@@ -770,12 +784,17 @@ private fun Homepage(
                 ) {
                     settings.homepageShortcuts.take(4).forEach { url ->
                         val host = UrlIntelligence.hostOf(url) ?: url
+                        val tileInteraction = remember { MutableInteractionSource() }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .weight(1f, fill = false)
+                                .pressScale(tileInteraction, extras.reducedMotion)
                                 .clip(RoomCardShape)
-                                .clickable { viewModel.loadUrl(url) }
+                                .clickable(
+                                    interactionSource = tileInteraction,
+                                    indication = null
+                                ) { viewModel.loadUrl(url) }
                                 .padding(6.dp)
                         ) {
                             Box(
@@ -816,14 +835,19 @@ private fun Homepage(
                         .padding(bottom = 6.dp)
                 )
                 viewModel.recentHistory.take(5).forEach { item ->
+                    val rowInteraction = remember { MutableInteractionSource() }
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .pressScale(rowInteraction, extras.reducedMotion)
                             // The one card radius, like every other row surface in
                             // the app — this was a hardcoded 14dp, the odd one out
                             // against the library rows and the quick-access tiles.
                             .clip(RoomCardShape)
-                            .clickable { viewModel.loadUrl(item.url) }
+                            .clickable(
+                                interactionSource = rowInteraction,
+                                indication = null
+                            ) { viewModel.loadUrl(item.url) }
                             .padding(horizontal = 8.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -851,6 +875,37 @@ private fun Homepage(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * The GNOME.org geometric motif: a corner of upright triangles in the
+ * accent color at the site's ~10.8% pattern opacity. Purely decorative
+ * (contentDescription null), drawn with Canvas paths, never interactive.
+ */
+@Composable
+private fun GnomeTriangles(modifier: Modifier) {
+    val extras = LocalRoomExtras.current
+    Canvas(modifier) {
+        val accent = extras.primary.copy(alpha = 0.108f)
+        val unit = size.minDimension / 6f
+        var y = 0f
+        var row = 0
+        while (y < size.height) {
+            var x = 0f
+            repeat(row + 1) { _ ->
+                val path = Path().apply {
+                    moveTo(x, y + unit)
+                    lineTo(x + unit / 2f, y)
+                    lineTo(x + unit, y + unit)
+                    close()
+                }
+                drawPath(path, color = accent)
+                x += unit
+            }
+            y += unit * 0.72f
+            row++
         }
     }
 }

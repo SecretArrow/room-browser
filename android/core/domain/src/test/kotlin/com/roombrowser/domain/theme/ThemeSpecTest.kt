@@ -6,8 +6,8 @@ import org.junit.Test
 class ThemeSpecTest {
 
     @Test
-    fun `all 18 built-in themes exist with unique ids`() {
-        assertThat(BuiltInThemes.all).hasSize(18)
+    fun `all 19 built-in themes exist with unique ids`() {
+        assertThat(BuiltInThemes.all).hasSize(19)
         val ids = BuiltInThemes.all.map { it.id }
         assertThat(ids.distinct()).hasSize(ids.size)
         val names = BuiltInThemes.all.map { it.name }
@@ -17,8 +17,8 @@ class ThemeSpecTest {
     @Test
     fun `requested built-in ids are present`() {
         val wanted = listOf(
-            "obsidian", "arctic", "ocean", "emerald", "midnight", "aurora",
-            "sunset", "cyber", "royal", "sakura", "forest", "aqua",
+            "adwaita", "obsidian", "arctic", "ocean", "emerald", "midnight",
+            "aurora", "sunset", "cyber", "royal", "sakura", "forest", "aqua",
             "crimson", "golden", "slate", "lavender", "coffee", "rose"
         )
         wanted.forEach { id ->

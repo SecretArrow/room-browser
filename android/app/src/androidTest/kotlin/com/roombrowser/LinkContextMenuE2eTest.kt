@@ -186,9 +186,14 @@ class LinkContextMenuE2eTest {
     }
 
     private fun clickCreateScrollAware(): Boolean {
+        // Scroll with viewport-relative coordinates: a hardcoded 200,700
+        // start lands BELOW the 320x640 CI emulator's screen (y=640), so the
+        // swipe never moved anything and the CTA below the fold stayed
+        // unreachable — three red CI runs with this exact signature.
         for (round in 1..6) {
             if (clickDesc("Create Profile", 3_000) || clickText("Create Profile", 3_000)) return true
-            device.executeShellCommand("input swipe 200 700 200 300 300")
+            val h = device.displayHeight
+            device.executeShellCommand("input swipe 200 ${h * 8 / 10} 200 ${h * 4 / 10} 300")
             device.waitForIdle(600)
         }
         return false
