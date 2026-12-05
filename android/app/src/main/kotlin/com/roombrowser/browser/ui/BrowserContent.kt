@@ -66,8 +66,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -360,6 +360,7 @@ fun BrowserContent(
                         Row(
                             Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clickable {
                                     haptics.tick()
                                     viewModel.loadUrl(s.url)
@@ -466,6 +467,7 @@ private fun DownloadsMiniPill(
                 .clip(RoundedCornerShape(50))
                 .background(extras.background.copy(alpha = 0.96f))
                 .border(1.dp, extras.border, RoundedCornerShape(50))
+                .heightIn(min = 48.dp)
                 .clickable {
                     haptics.tick()
                     onOpenDownloads()

@@ -66,6 +66,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -991,6 +992,7 @@ private fun CreateProfileDialog(
                                     if (candidate == icon) MaterialTheme.colorScheme.primaryContainer
                                     else Color.Transparent
                                 )
+                                .minimumInteractiveComponentSize()
                                 .clickable { icon = candidate }
                                 .padding(4.dp)
                         )
@@ -1010,6 +1012,7 @@ private fun CreateProfileDialog(
                                     if (c == color) MaterialTheme.colorScheme.primary else Color.Transparent,
                                     CircleShape
                                 )
+                                .minimumInteractiveComponentSize()
                                 .clickable { color = c }
                         )
                     }
@@ -1027,6 +1030,7 @@ private fun CreateProfileDialog(
                                     if (c == color) MaterialTheme.colorScheme.primary else Color.Transparent,
                                     CircleShape
                                 )
+                                .minimumInteractiveComponentSize()
                                 .clickable { color = c }
                         )
                     }
@@ -1103,6 +1107,7 @@ private fun EditProfileDialog(
                                     if (candidate == icon) MaterialTheme.colorScheme.primaryContainer
                                     else Color.Transparent
                                 )
+                                .minimumInteractiveComponentSize()
                                 .clickable { icon = candidate }
                                 .padding(4.dp)
                         )
@@ -1122,6 +1127,7 @@ private fun EditProfileDialog(
                                     if (c == color) MaterialTheme.colorScheme.primary else Color.Transparent,
                                     CircleShape
                                 )
+                                .minimumInteractiveComponentSize()
                                 .clickable { color = c }
                         )
                     }

@@ -23,8 +23,8 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.roombrowser.R
 import androidx.core.view.WindowCompat
+import com.roombrowser.R
 import com.roombrowser.domain.theme.BuiltInThemes
 import com.roombrowser.domain.theme.GradientDirection
 import com.roombrowser.domain.theme.GradientStyle
