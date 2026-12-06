@@ -1252,6 +1252,7 @@ private fun WalletOverviewCard(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
+                    .heightIn(min = 48.dp)
                     .clickable { onOpenNetwork(chain) }
                     .padding(horizontal = 10.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically

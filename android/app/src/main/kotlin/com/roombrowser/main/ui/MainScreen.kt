@@ -1004,6 +1004,7 @@ private fun CreateProfileDialog(
                     PROFILE_COLORS.take(5).forEach { c ->
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(40.dp)
                                 .clip(CircleShape)
                                 .background(Color(c.toInt()))
@@ -1012,7 +1013,6 @@ private fun CreateProfileDialog(
                                     if (c == color) MaterialTheme.colorScheme.primary else Color.Transparent,
                                     CircleShape
                                 )
-                                .minimumInteractiveComponentSize()
                                 .clickable { color = c }
                         )
                     }
@@ -1022,6 +1022,7 @@ private fun CreateProfileDialog(
                     PROFILE_COLORS.drop(5).forEach { c ->
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(40.dp)
                                 .clip(CircleShape)
                                 .background(Color(c.toInt()))
@@ -1030,7 +1031,6 @@ private fun CreateProfileDialog(
                                     if (c == color) MaterialTheme.colorScheme.primary else Color.Transparent,
                                     CircleShape
                                 )
-                                .minimumInteractiveComponentSize()
                                 .clickable { color = c }
                         )
                     }
@@ -1119,6 +1119,7 @@ private fun EditProfileDialog(
                     PROFILE_COLORS.take(5).forEach { c ->
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(40.dp)
                                 .clip(CircleShape)
                                 .background(Color(c.toInt()))
@@ -1127,7 +1128,6 @@ private fun EditProfileDialog(
                                     if (c == color) MaterialTheme.colorScheme.primary else Color.Transparent,
                                     CircleShape
                                 )
-                                .minimumInteractiveComponentSize()
                                 .clickable { color = c }
                         )
                     }

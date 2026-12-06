@@ -645,7 +645,7 @@ private fun WalletConfirmQuiz(mnemonic: String, onDone: () -> Unit, onBack: () -
                                             "check your notes and try again."
                                     }
                                 }
-                                .padding(10.dp)
+                                .padding(horizontal = 10.dp, vertical = 14.dp)
                         ) {
                             Text(
                                 word,

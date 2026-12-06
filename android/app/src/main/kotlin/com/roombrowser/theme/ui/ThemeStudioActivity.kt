@@ -68,6 +68,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -748,15 +749,19 @@ private fun ThemeCard(
             }
             if (isCustom) {
                 Box(Modifier.align(Alignment.BottomEnd)) {
-                    // 40dp visual = at least a 40dp touch target (the old 26dp
-                    // chip was unreachable for anyone with normal fingers).
-                    IconButton(
-                        onClick = { menuOpen = true },
-                        modifier = Modifier
-                            .size(40.dp)
+                    // 48dp touch target (the old 26dp chip was unreachable for
+                    // anyone with normal fingers); the tinted circle grows with
+                    // it — a 48dp badge still fits the 104x76dp card.
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
                             .background(extras.background.copy(alpha = 0.55f), CircleShape)
+                            .clickable { menuOpen = true }
+                            .semantics { contentDescription = "Custom theme actions" },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Filled.Edit, contentDescription = "Custom theme actions", modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
@@ -953,6 +958,7 @@ private fun ColorPickerDialog(
                         val selected = swatch == initial
                         Box(
                             Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color(swatch))

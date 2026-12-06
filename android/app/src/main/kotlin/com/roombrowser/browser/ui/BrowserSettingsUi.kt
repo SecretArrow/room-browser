@@ -1159,6 +1159,7 @@ fun RadioRow(label: String, selected: Boolean, onSelect: () -> Unit) {
                 if (selected) Modifier.background(extras.primary.copy(alpha = 0.08f))
                 else Modifier
             )
+            .heightIn(min = 48.dp)
             .clickable(onClick = onSelect)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1319,6 +1320,7 @@ private fun PresetRow(
                 if (selected) Modifier.background(extras.primary.copy(alpha = 0.08f))
                 else Modifier
             )
+            .heightIn(min = 48.dp)
             .clickable(onClick = onSelect)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
