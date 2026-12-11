@@ -652,16 +652,35 @@ private fun EngineViewHost(viewModel: BrowserViewModel) {
     // engine host is a View-world interop, and a WebView emits no Compose
     // nested-scroll signals for a Compose pull-to-refresh to listen to, so the
     // container is the View one: SwipeRefreshLayout carries the FrameLayout,
-    // and reports canChildScrollUp through WebView's own state (it must,
-    // otherwise the gesture swallows every upward scroll of the page).
+    // and decides scroll-up reachability through the WebView's own state
+    // (onChildScrollUpCallback below — without it the gesture would swallow
+    // every upward scroll of the page).
     //
     // Refresh = reload(), the toolbar's own reload, not a loadUrl(url): reload
     // keeps history, scroll position and form state the way a pull-to-refresh
-    // is expected to. The indicator holds the profile accent; the page's own
-    // LoadingBar stays as-is — this only says the gesture was accepted.
+    // is expected to. The indicator holds the profile accent. The spinner is
+    // NOT driven from the outside: writing swipe.isRefreshing on every load
+    // state tick fought the widget's own reset logic (it clears itself when a
+    // refresh completes), and a write that lands after the widget's reset
+    // re-arms a spinner nobody can dismiss — the engine's own LoadingBar
+    // already shows load progress.
+    //
+    // THE TREE-OWNER PLUMBING is load-bearing. AndroidView injects the
+    // Compose tree owners (lifecycle, view model store, saved state) into the
+    // view it returns — the SwipeRefreshLayout here — but NOT into children
+    // added to it afterwards by hand, and the engine attaches its WebView to
+    // the inner FrameLayout exactly that way (attachTo below). A WebView that
+    // reaches the window without a ViewTreeLifecycleOwner does not load:
+    // the androidx.webkit pieces the engine wires (profile data-directory
+    // binding, the proxy controller) sit behind those owners, and every
+    // navigation simply never starts — no request, no error, a blank surface
+    // (E2E run 48768598573: the mock server recorded NOTHING for any test,
+    // while the suites that attach the WebView straight into a bare
+    // FrameLayout stayed green). Copying the owners from the SwipeRefreshLayout
+    // into the FrameLayout before the first attach restores the same
+    // environment the WebView had when the FrameLayout itself was the root.
     val extras = LocalRoomExtras.current
     val accent = extras.primary.toArgb()
-    val refreshing = viewModel.pageState.loading
     AndroidView(
         factory = { context ->
             androidx.swiperefreshlayout.widget.SwipeRefreshLayout(context).apply {
@@ -671,14 +690,43 @@ private fun EngineViewHost(viewModel: BrowserViewModel) {
                 )
                 setColorSchemeColors(accent)
                 setOnRefreshListener { viewModel.reload() }
-                addView(
-                    FrameLayout(context).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                    }
+                val frame = FrameLayout(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+                // The owners the SwipeRefreshLayout itself received from
+                // AndroidView, handed down to the container the WebView will
+                // actually live in — set BEFORE addView, so the child is born
+                // into a tree that already answers them. The functions live in
+                // the lifecycle / savedstate artifacts (they moved out of
+                // compose.ui.platform when compose-ui 1.7 split them); the
+                // getters answer null until AndroidView has injected the
+                // owners into THIS view, which is exactly what happens in the
+                // factory's apply block on the main thread.
+                androidx.lifecycle.setViewTreeLifecycleOwner(
+                    this,
+                    androidx.lifecycle.getViewTreeLifecycleOwner(this)
                 )
+                androidx.lifecycle.setViewTreeViewModelStoreOwner(
+                    this,
+                    androidx.lifecycle.getViewTreeViewModelStoreOwner(this)
+                )
+                androidx.savedstate.setViewTreeSavedStateRegistryOwner(
+                    this,
+                    androidx.savedstate.getViewTreeSavedStateRegistryOwner(this)
+                )
+                addView(frame)
+                // Scroll-up reachability is the child's, not this container's:
+                // SwipeRefreshLayout's own canChildScrollUp() would consult
+                // the FrameLayout — a plain container that never scrolls — and
+                // answer false forever, arming the gesture over every page
+                // scroll. Delegated to whichever engine view is attached (a
+                // View method — no engine type named here, see
+                // EngineBoundaryTest), else false: no page yet means
+                // pull-to-refresh is exactly what should fire.
+                setOnChildScrollUpCallback { _, child -> child.canScrollVertically(-1) }
             }
         },
         update = { swipe ->
@@ -693,11 +741,6 @@ private fun EngineViewHost(viewModel: BrowserViewModel) {
             // navigation/restore queued while the engine had no parent (see
             // BrowserViewModel.runWhenAttached).
             viewModel.attachActiveSessionTo(frame)
-            // The engine's own load progress drives the spinner: a reload the
-            // gesture started clears it the moment the page finishes, and a
-            // load started some other way (omnibox, link) never shows a
-            // stale pull state.
-            swipe.isRefreshing = refreshing
         },
         onRelease = { swipe ->
             viewModel.detachAttachedSession()
