@@ -15,6 +15,7 @@ import org.junit.Test
  * counter, and that the PIN itself never reaches the stored record. The crypto
  * and the backoff curve have their own tests in `:core:domain`.
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class WalletLockManagerTest {
 
     private class FakeStore : WalletLockStore {

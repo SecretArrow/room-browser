@@ -27,6 +27,7 @@ import org.junit.Test
  * [TotpRepository.codeForAgent] bypasses the lock while every screen-facing
  * method still fails closed.
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class TotpRepositoryTest {
 
     private val profileA = ProfileId("11111111-1111-1111-1111-111111111111")

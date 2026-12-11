@@ -22,6 +22,7 @@ import org.junit.Test
  * is the repository's OWN behaviour: lock policy, per-profile isolation,
  * canonicalization, re-encryption on import, and ciphertext-only persistence.
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class CredentialRepositoryTest {
 
     private val profileA = ProfileId("11111111-1111-1111-1111-111111111111")
