@@ -34,7 +34,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -114,6 +116,14 @@ class DownloadEngine(
 
         /** The action the notification buttons broadcast. */
         const val ACTION = "com.roombrowser.DOWNLOAD_ACTION"
+
+        /**
+         * The extra the finished notification's contentIntent carries: the
+         * tap lands on BrowserActivity, which opens its Downloads screen for
+         * the profile the engine downloads for. Read once in the activity's
+         * intent handling, on both the cold-start and the onNewIntent paths.
+         */
+        const val EXTRA_OPEN_DOWNLOADS = "com.roombrowser.extra.OPEN_DOWNLOADS"
 
         /**
          * The engine the notification buttons act on.
@@ -325,6 +335,17 @@ class DownloadEngine(
     private val _speeds = MutableStateFlow<Map<Long, Long>>(emptyMap())
     val speeds: StateFlow<Map<Long, Long>> = _speeds
 
+    /**
+     * The last download that finished, for the in-app snackbar ("Download
+     * complete" with an Open action — Chrome's bottom-bar confirmation).
+     * SharedFlow, not StateFlow: a completion is news, not state; a re-collect
+     * that replays yesterday's completion would re-announce it after a process
+     * death, and the notification already covers that case. The entry carries
+     * the row's id and name; the file opens through [open].
+     */
+    private val _completed = MutableSharedFlow<Pair<Long, String>>(extraBufferCapacity = 8)
+    val completed: SharedFlow<Pair<Long, String>> = _completed
+
     init {
         current = this
     }
@@ -517,6 +538,7 @@ class DownloadEngine(
                 paused -= entity.id
                 cancelled -= entity.id
                 notifyDone(entity.id, published.fileName, published.destination)
+                _completed.tryEmit(entity.id to published.fileName)
             } catch (e: Throwable) {
                 // NonCancellable: a paused or cancelled job is already cancelled,
                 // and a plain suspend write here would throw before it recorded
@@ -928,11 +950,26 @@ class DownloadEngine(
             val dl = repo.download(id) ?: return@launch
             if (dl.status != DownloadStatus.COMPLETED.name) return@launch
             val uri = shareableUri(dl.destination)
+            // DIRECT, not a chooser: a completed download's notification and
+            // its "Open" button mean "show me the file", and a chooser over
+            // every handler on the device answers a question nobody asked —
+            // Chrome opens the file's own handler and so does this. The
+            // chooser only appears when nothing on the device can open the
+            // type, which is the one time the choice is real. open() now runs
+            // from DownloadOpenTrampolineActivity (a foreground activity), so
+            // this startActivity is a legal launch, not the background start
+            // the old broadcast route was refused.
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, dl.mimeType)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            runCatching { context.startActivity(Intent.createChooser(intent, dl.fileName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            val resolved = context.packageManager.queryIntentActivities(intent, 0)
+            val launch = if (resolved.isEmpty()) {
+                Intent.createChooser(intent, dl.fileName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            } else {
+                intent
+            }
+            runCatching { context.startActivity(launch) }
         }
     }
 
@@ -946,6 +983,8 @@ class DownloadEngine(
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            // A share is the one action whose chooser IS the point, so it
+            // stays. Runs from the trampoline, so the launch is legal.
             runCatching { context.startActivity(Intent.createChooser(intent, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }
     }
@@ -997,8 +1036,8 @@ class DownloadEngine(
             .setContentText("Download complete")
             .setAutoCancel(true)
             .setContentIntent(contentIntent(id, destination))
-            .addAction(0, "Open", actionIntent(id, "open"))
-            .addAction(0, "Share", actionIntent(id, "share"))
+            .addAction(0, "Open", openActionIntent(id, DownloadOpenTrampolineActivity.ACTION_OPEN))
+            .addAction(0, "Share", openActionIntent(id, DownloadOpenTrampolineActivity.ACTION_SHARE))
         post(id, builder.build())
     }
 
@@ -1045,23 +1084,54 @@ class DownloadEngine(
     }
 
     /**
-     * Tapping a finished notification opens the file directly, which needs the
-     * VIEW intent to be carried by an activity PendingIntent rather than the
-     * broadcast the action buttons use.
+     * Tapping the finished notification — Chrome's behaviour: the browser
+     * surfaces, on its own Downloads screen, in the profile that downloaded
+     * the file; the file opens from there with one more tap.
+     *
+     * WHY NOT ACTION_VIEW. The old contentIntent was a chooser over the file,
+     * launched with NEW_TASK from the application context: the file's handler
+     * (another app) took the foreground, and the browser task — and with it the
+     * profile the user was in — was left behind. Coming back to the app meant
+     * the profile picker, because nothing had brought THIS app's task forward.
+     * Pointing the tap at the browser's own surface keeps the user's place:
+     * BrowserActivity is singleTask, so the intent lands on the running
+     * instance, and the profile extra rebinds it to this row's profile if the
+     * engine was dead (the same cold-start contract every other browser
+     * launcher uses).
+     *
+     * The "Open" ACTION below remains the direct route to the file itself.
      */
     private fun contentIntent(id: Long, destination: String): PendingIntent? = runCatching {
-        val uri = shareableUri(destination)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(context, com.roombrowser.browser.BrowserActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(com.roombrowser.browser.BrowserActivity.EXTRA_PROFILE_ID, profileId.value)
+            putExtra(EXTRA_OPEN_DOWNLOADS, true)
         }
         PendingIntent.getActivity(
             context,
             id.toInt(),
-            Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }.getOrNull()
+
+    /**
+     * The notification's "Open" and "Share" buttons, as activity PendingIntents
+     * through [DownloadOpenTrampolineActivity] — the background-launch
+     * restriction exempts an activity PendingIntent fired from a notification
+     * action, which the broadcast route never was, so those two buttons were
+     * inert whenever the browser itself was not already in the foreground.
+     */
+    private fun openActionIntent(id: Long, action: String): PendingIntent = PendingIntent.getActivity(
+        context,
+        (id * 31 + action.hashCode()).toInt(),
+        Intent(context, DownloadOpenTrampolineActivity::class.java).apply {
+            setPackage(context.packageName)
+            putExtra(DownloadOpenTrampolineActivity.EXTRA_ID, id)
+            putExtra(DownloadOpenTrampolineActivity.EXTRA_ACTION, action)
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
     private fun actionIntent(id: Long, action: String): PendingIntent = PendingIntent.getBroadcast(
         context,

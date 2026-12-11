@@ -31,8 +31,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -121,7 +123,8 @@ fun BrowserScreen(
     viewModel: BrowserViewModel,
     launchRequest: LaunchRequest?,
     onSwitchProfile: (targetProfileId: ProfileId) -> Unit,
-    openAgentSignal: Int = 0
+    openAgentSignal: Int = 0,
+    openDownloadsSignal: Int = 0
 ) {
     var route by remember { mutableStateOf<BrowserRoute>(BrowserRoute.Browser) }
     var agentPanelExpanded by rememberSaveable { mutableStateOf(false) }
@@ -133,6 +136,23 @@ fun BrowserScreen(
         message?.let {
             snackbarHostState.showSnackbar(it)
             viewModel.snackbar.value = null
+        }
+    }
+
+    // A message WITH an action: a finished download's "Open", a closed tab's
+    // "Undo". Same host and same dismissal rules as the actionless one above —
+    // one snackbar at a time, whichever kind is newest.
+    val actionMessage by viewModel.uiMessage.collectAsState()
+    LaunchedEffect(actionMessage) {
+        actionMessage?.let { msg ->
+            val result = snackbarHostState.showSnackbar(
+                msg.message,
+                actionLabel = msg.actionLabel,
+                withDismissAction = true,
+                duration = SnackbarDuration.Long
+            )
+            viewModel.uiMessage.value = null
+            if (result == SnackbarResult.ActionPerformed) msg.onAction()
         }
     }
 
@@ -285,6 +305,14 @@ fun BrowserScreen(
     // second arrival re-fires.
     LaunchedEffect(openAgentSignal) {
         if (openAgentSignal > 0) openAgent()
+    }
+
+    // The finished-download notification's contentIntent landed here: show the
+    // Downloads screen this profile owns. The same counter-not-flag contract
+    // as the agent signal above, for the same reason — every notification tap
+    // is a new request, and only a changed value re-fires the effect.
+    LaunchedEffect(openDownloadsSignal) {
+        if (openDownloadsSignal > 0) navigateTo(BrowserRoute.Downloads)
     }
 
     // AI settings & chat history live in their OWN activities (default

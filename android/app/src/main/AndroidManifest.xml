@@ -503,6 +503,27 @@
             </intent-filter>
         </receiver>
 
+        <!--
+          The trampoline behind the finished-download notification's Open and
+          Share buttons. Those two actions must START an activity, which a
+          notification broadcast receiver cannot do on Android 10+ — the
+          background-launch restriction the old route's runCatching swallowed,
+          leaving both buttons inert. An activity PendingIntent is the one form
+          the restriction exempts, so the buttons point HERE instead.
+
+          process=":browser" for the same reason the receiver has it: the
+          trampoline reads the row through DownloadEngine.current, which only
+          the ':browser' process ever assigns. No taskAffinity and no
+          launchMode: a bare, themeless instance that finishes in onCreate,
+          before anything else stacks on it.
+        -->
+        <activity
+            android:name=".browser.engine.DownloadOpenTrampolineActivity"
+            android:process=":browser"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

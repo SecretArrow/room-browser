@@ -312,6 +312,19 @@ class BrowserViewModel(
     /** Transient UI messages consumed by the Compose layer. */
     val snackbar = MutableStateFlow<String?>(null)
 
+    /**
+     * A transient message that can DO something — the "Open" on a finished
+     * download's snackbar, the "Undo" on a closed tab's. The Compose layer
+     * shows message + actionLabel and runs [onAction] when the user taps the
+     * action. Plain text messages keep using [snackbar]; the two flows exist
+     * because every existing message is actionless and widening the one type
+     * would have touched every emit site in the file.
+     */
+    val uiMessage = MutableStateFlow<UiMessage?>(null)
+
+    /** The payload of [uiMessage]: text, an optional action, what it does. */
+    class UiMessage(val message: String, val actionLabel: String, val onAction: () -> Unit)
+
     // ---------- Macro automation ----------
 
     /** Recorder state for the indicator + controls the chrome binds to. */
@@ -1788,6 +1801,20 @@ class BrowserViewModel(
         viewModelScope.launch {
             browserRepo.observeDownloads(profileId).collect { downloads = it }
         }
+        // A finished download surfaces IN the browser as well as in the shade:
+        // the snackbar carries an Open action (see [uiMessage]), the same
+        // confirmation Chrome's bottom bar gives. Only this engine's completions
+        // land here — the flow belongs to the engine the ViewModel built for
+        // THIS profile, so a completion the user sees is always this profile's.
+        viewModelScope.launch {
+            downloadEngine.completed.collect { (id, name) ->
+                uiMessage.value = UiMessage(
+                    message = "Download complete · $name",
+                    actionLabel = "Open",
+                    onAction = { openDownload(id) }
+                )
+            }
+        }
         viewModelScope.launch {
             appState.globalSettings.collect { globalSettings = it }
         }
@@ -2555,6 +2582,14 @@ class BrowserViewModel(
             }
             tabManager.remove(id)
             browserRepo.closeTab(id)
+            // Chrome's closed-tab snackbar: the tab's title and a way back.
+            // reopenClosedTab restores exactly the last row the repo parked
+            // (history included), which is the one this close just made.
+            uiMessage.value = UiMessage(
+                message = "Tab closed",
+                actionLabel = "Undo",
+                onAction = { reopenClosedTab() }
+            )
             // A pin or tag naming a closed tab is memory for a ghost: the pin
             // would exempt nothing (the tab is gone) but the TAG would make
             // the panel refuse the id forever, and a run's tab closed by the

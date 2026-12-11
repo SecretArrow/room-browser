@@ -73,6 +73,16 @@ class BrowserActivity : FragmentActivity() {
      */
     private var openAgentSignal by mutableIntStateOf(0)
 
+    /**
+     * How many times a launch or a later [onNewIntent] asked for the Downloads
+     * screen — the finished-download notification's contentIntent. A counter
+     * for the same reason the agent signal is one: every notification tap is a
+     * new request, and only a changed value re-runs the effect that consumes
+     * it. Consumed by [BrowserScreen], which routes to the Downloads screen
+     * through the same navigation the toolbar uses.
+     */
+    private var openDownloadsSignal by mutableIntStateOf(0)
+
     /** True while the full-screen NetworkWarningActivity is on top. */
     private var networkWarningRunning = false
 
@@ -108,6 +118,7 @@ class BrowserActivity : FragmentActivity() {
         val initialUrl = intent.getStringExtra(EXTRA_INITIAL_URL)
             ?: savedInstanceState?.getString(EXTRA_INITIAL_URL)
         if (intent.getBooleanExtra(AgentActivity.EXTRA_OPEN_AGENT, false)) openAgentSignal++
+        if (intent.getBooleanExtra(DownloadEngine.EXTRA_OPEN_DOWNLOADS, false)) openDownloadsSignal++
         readMacroPickRequest(intent)
 
         if (fromIntent != null) {
@@ -276,7 +287,8 @@ class BrowserActivity : FragmentActivity() {
                     viewModel = viewModel,
                     launchRequest = launchRequest,
                     onSwitchProfile = { targetProfileId -> switchProfile(targetProfileId) },
-                    openAgentSignal = openAgentSignal
+                    openAgentSignal = openAgentSignal,
+                    openDownloadsSignal = openDownloadsSignal
                 )
             }
         }
@@ -294,6 +306,7 @@ class BrowserActivity : FragmentActivity() {
             launchRequest = LaunchRequest(url, System.nanoTime())
         }
         if (intent.getBooleanExtra(AgentActivity.EXTRA_OPEN_AGENT, false)) openAgentSignal++
+        if (intent.getBooleanExtra(DownloadEngine.EXTRA_OPEN_DOWNLOADS, false)) openDownloadsSignal++
         readMacroPickRequest(intent)
     }
 

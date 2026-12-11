@@ -68,6 +68,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -647,16 +648,41 @@ private fun android.content.Context.openWirelessSettings() {
 
 @Composable
 private fun EngineViewHost(viewModel: BrowserViewModel) {
+    // Pull-to-refresh, Chrome's most-used page gesture after scrolling. The
+    // engine host is a View-world interop, and a WebView emits no Compose
+    // nested-scroll signals for a Compose pull-to-refresh to listen to, so the
+    // container is the View one: SwipeRefreshLayout carries the FrameLayout,
+    // and reports canChildScrollUp through WebView's own state (it must,
+    // otherwise the gesture swallows every upward scroll of the page).
+    //
+    // Refresh = reload(), the toolbar's own reload, not a loadUrl(url): reload
+    // keeps history, scroll position and form state the way a pull-to-refresh
+    // is expected to. The indicator holds the profile accent; the page's own
+    // LoadingBar stays as-is — this only says the gesture was accepted.
+    val extras = LocalRoomExtras.current
+    val accent = extras.primary.toArgb()
+    val refreshing = viewModel.pageState.loading
     AndroidView(
         factory = { context ->
-            FrameLayout(context).apply {
+            androidx.swiperefreshlayout.widget.SwipeRefreshLayout(context).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
+                setColorSchemeColors(accent)
+                setOnRefreshListener { viewModel.reload() }
+                addView(
+                    FrameLayout(context).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                )
             }
         },
-        update = { frame ->
+        update = { swipe ->
+            val frame = swipe.getChildAt(0) as FrameLayout
             // Swap-in semantics for the ACTIVE tab's engine. Attaching and
             // detaching is the ENGINE's business — GeckoView requires its
             // session to be released before another is attached, and a bare
@@ -667,10 +693,15 @@ private fun EngineViewHost(viewModel: BrowserViewModel) {
             // navigation/restore queued while the engine had no parent (see
             // BrowserViewModel.runWhenAttached).
             viewModel.attachActiveSessionTo(frame)
+            // The engine's own load progress drives the spinner: a reload the
+            // gesture started clears it the moment the page finishes, and a
+            // load started some other way (omnibox, link) never shows a
+            // stale pull state.
+            swipe.isRefreshing = refreshing
         },
-        onRelease = { frame ->
+        onRelease = { swipe ->
             viewModel.detachAttachedSession()
-            frame.removeAllViews()
+            swipe.removeAllViews()
         },
         modifier = Modifier.fillMaxSize()
     )
