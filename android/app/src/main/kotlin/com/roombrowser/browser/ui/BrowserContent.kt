@@ -74,6 +74,12 @@ import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.findViewTreeViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.findViewTreeSavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -699,25 +705,15 @@ private fun EngineViewHost(viewModel: BrowserViewModel) {
                 // The owners the SwipeRefreshLayout itself received from
                 // AndroidView, handed down to the container the WebView will
                 // actually live in — set BEFORE addView, so the child is born
-                // into a tree that already answers them. The functions are the
-                // top-level ones from the lifecycle / savedstate artifacts
-                // (androidx.lifecycle, androidx.savedstate; @JvmName
-                // ViewTree*Owner files — the getters are findViewTree*, the
-                // setters setViewTree*), and the getters answer null until
-                // AndroidView has injected the owners into THIS view, which
-                // is exactly what happens in the factory's apply block.
-                androidx.lifecycle.setViewTreeLifecycleOwner(
-                    this,
-                    androidx.lifecycle.findViewTreeLifecycleOwner(this)
-                )
-                androidx.lifecycle.setViewTreeViewModelStoreOwner(
-                    this,
-                    androidx.lifecycle.findViewTreeViewModelStoreOwner(this)
-                )
-                androidx.savedstate.setViewTreeSavedStateRegistryOwner(
-                    this,
-                    androidx.savedstate.findViewTreeSavedStateRegistryOwner(this)
-                )
+                // into a tree that already answers them. IMPORTED, not
+                // fully-qualified: these are top-level functions whose
+                // @JvmName files collide with class names in the same
+                // package, and the Kotlin resolver refuses the qualified form
+                // (two CI runs red on exactly that) — the import form is how
+                // androidx itself calls them.
+                setViewTreeLifecycleOwner(this, findViewTreeLifecycleOwner(this))
+                setViewTreeViewModelStoreOwner(this, findViewTreeViewModelStoreOwner(this))
+                setViewTreeSavedStateRegistryOwner(this, findViewTreeSavedStateRegistryOwner(this))
                 addView(frame)
                 // Scroll-up reachability is the child's, not this container's:
                 // SwipeRefreshLayout's own canChildScrollUp() would consult
