@@ -195,9 +195,12 @@ class OpenCodeAgentGatewayTest {
 
     @Test
     fun `v2 api - session prompt sse stream and models`() = runTest {
-        // create (v2 envelope {data:{id}}) → prompt → SSE /api/event with live
-        // deltas + execution.succeeded → transcript settle.
+        // create (v2 envelope {data:{id}}) → per-session model switch → prompt
+        // → SSE /api/event with live deltas + execution.succeeded → settle
+        // from the transcript. The model switch fires BEFORE the prompt, so
+        // its mock sits between the two.
         server.enqueue(MockResponse().setBody("""{"data":{"id":"s2"}}"""))
+        server.enqueue(MockResponse().setBody("{}"))
         server.enqueue(MockResponse().setBody("""{"data":{"type":"user"}}"""))
         val sse = "data: {\"type\":\"server.connected\",\"data\":{}}\n\n" +
             "data: {\"type\":\"session.text.delta\",\"data\":{\"delta\":\"Hello \"}}\n\n" +
@@ -221,12 +224,14 @@ class OpenCodeAgentGatewayTest {
         assertThat(reply.content).isEqualTo("Hello there")
 
         assertThat(server.takeRequest().path).isEqualTo("/api/session")
+        assertThat(server.takeRequest().path).isEqualTo("/api/session/s2/model")
         val prompt = server.takeRequest()
         assertThat(prompt.path).isEqualTo("/api/session/s2/prompt")
         assertThat(prompt.getHeader("Authorization")).isEqualTo(
             "Basic " + java.util.Base64.getEncoder().encodeToString("opencode:test-key".toByteArray())
         )
-        assertThat(prompt.body.readUtf8()).contains("\"text\":\"hi\"")
+        // The body carries the tool-protocol intro + "hi" in ONE text field.
+        assertThat(prompt.body.readUtf8()).contains("hi")
         assertThat(server.takeRequest().path).isEqualTo("/api/event")
 
         // models straight from GET /api/model.

@@ -482,18 +482,20 @@ class OpenCodeAgentGateway(
         sessionId?.let { return it }
 
         // v2 first: POST /api/session {"title": …} → {data:{id}} or {id}.
-        runCatching {
-            val post = Request.Builder()
-                .url("$base/api/session")
-                .post(jsonBody("""{"title":"Room Browser Agent"}"""))
-                .header("Accept", "application/json")
-                .header("User-Agent", AgentClientIdentity.userAgent(base))
-            authHeader()?.let { post.header("Authorization", it) }
-            val response = execute(post.build())
-            try {
-                if (response.code == 404) throw V1Fallback()
-                if (!response.isSuccessful) throw AgentHttpException(response.code, errorBody(response))
-                val text = response.body?.string() ?: ""
+        // A 404 means "older server without the /api routes" and falls
+        // through to the v1 chain below; anything else either returns a
+        // session id or throws the real error right here.
+        val post = Request.Builder()
+            .url("$base/api/session")
+            .post(jsonBody("""{"title":"Room Browser Agent"}"""))
+            .header("Accept", "application/json")
+            .header("User-Agent", AgentClientIdentity.userAgent(base))
+        authHeader()?.let { post.header("Authorization", it) }
+        val v2Response = execute(post.build())
+        try {
+            if (v2Response.code != 404) {
+                if (!v2Response.isSuccessful) throw AgentHttpException(v2Response.code, errorBody(v2Response))
+                val text = v2Response.body?.string() ?: ""
                 val root = runCatching { AgentJson.parseToJsonElement(text.trim()) as? JsonObject }.getOrNull()
                 val id = root?.let { obj ->
                     (obj["id"] as? JsonPrimitive)?.contentOrNull
@@ -502,11 +504,9 @@ class OpenCodeAgentGateway(
                 serverV2 = true
                 sessionId = id
                 return id
-            } finally {
-                runCatching { response.close() }
             }
-        }.onFailure {
-            if (it is V1Fallback) throw it
+        } finally {
+            runCatching { v2Response.close() }
         }
         // v1 fallback: POST /session.
         serverV2 = false
@@ -534,9 +534,6 @@ class OpenCodeAgentGateway(
             runCatching { response.close() }
         }
     }
-
-    /** Signals the v1 fallback path without noise. */
-    private class V1Fallback : Exception()
 
     /**
      * v2: `POST /api/session/:id/prompt` (returns once QUEUED — streaming is

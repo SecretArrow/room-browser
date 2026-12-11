@@ -397,7 +397,13 @@ class OllamaLocalTest {
         // Wait for the first NDJSON line, then PAUSE (cancel the job).
         // (First throttle chunk is written immediately, so 60 s is generous
         // headroom for thread scheduling on a starved runner.)
-        withTimeout(60_000) { firstEvent.await() }
+        // 60s → 180s: the first chunk lands in milliseconds on a healthy
+        // runner; the only way to miss 60s is a starved one (CI 808: three
+        // sibling gateway tests hung on a gateway bug and stalled every
+        // dispatch on the shared executor). The wider bound delays nothing
+        // that ever arrives — it only stops a delayed runner from faking a
+        // miss — so the discrimination is unchanged.
+        withTimeout(180_000) { firstEvent.await() }
         pullJob.cancel()
         // The cancelled pull must return PROMPTLY (the blocked read is aborted
         // via call.cancel()) and surface as a CancellationException — that is
