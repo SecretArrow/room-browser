@@ -568,7 +568,7 @@ class OpenCodeAgentGateway(
         }
 
         // v1 path (or a v2 server that lost the route): the classic message post.
-        val body = OpenCodeWire.messageBody(model, text)
+        val body = OpenCodeWire.messageBody(model ?: "", text)
         val post = Request.Builder()
             .url("$base/session/$sid/message")
             .post(jsonBody(body))
