@@ -23,6 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.roombrowser.agent.AiTaskPageHost
 import com.roombrowser.agent.AiTaskPageHosts
+import com.roombrowser.browser.engine.DownloadEngine
 import com.roombrowser.browser.engine.ProfileEngine
 import com.roombrowser.browser.ui.BrowserScreen
 import com.roombrowser.browser.ui.LaunchRequest
