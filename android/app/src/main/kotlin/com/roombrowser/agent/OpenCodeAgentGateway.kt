@@ -691,7 +691,7 @@ class OpenCodeAgentGateway(
             } else {
                 (m["id"] as? JsonPrimitive)?.contentOrNull
             }
-        }.filter { it.isNotBlank() }
+        }.filterNotNull().filter { it.isNotBlank() }
     }.getOrDefault(emptyList())
 
     // ---------------------------------------------------------------- utils
