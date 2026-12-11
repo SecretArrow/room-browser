@@ -348,7 +348,9 @@ class OpenCodeAgentGatewayTest {
         assertThat(body).doesNotContain("old request text")
         assertThat(body).contains("continue please")
         assertThat(server.takeRequest().path).isEqualTo("/api/event")
-        assertThat(server.takeRequest().path).isEqualTo("/api/session/ses_old/message")
+        // The transcript settle asks the server for ascending order — the
+        // query is part of the wire, so assert it whole.
+        assertThat(server.takeRequest().path).isEqualTo("/api/session/ses_old/message?order=asc")
     }
 
     @Test
@@ -388,7 +390,7 @@ class OpenCodeAgentGatewayTest {
         val answer = server.takeRequest()
         assertThat(answer.path).isEqualTo("/api/session/s3/permission/per_1/reply")
         assertThat(answer.body.readUtf8()).isEqualTo("""{"decision":"once"}""")
-        assertThat(server.takeRequest().path).isEqualTo("/api/session/s3/message")
+        assertThat(server.takeRequest().path).isEqualTo("/api/session/s3/message?order=asc")
     }
 
     @Test

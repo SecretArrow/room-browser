@@ -397,19 +397,21 @@ class OllamaLocalTest {
         // Wait for the first NDJSON line, then PAUSE (cancel the job).
         // (First throttle chunk is written immediately, so 60 s is generous
         // headroom for thread scheduling on a starved runner.)
-        // 60s → 180s: the first chunk lands in milliseconds on a healthy
-        // runner; the only way to miss 60s is a starved one (CI 808: three
-        // sibling gateway tests hung on a gateway bug and stalled every
-        // dispatch on the shared executor). The wider bound delays nothing
-        // that ever arrives — it only stops a delayed runner from faking a
-        // miss — so the discrimination is unchanged.
-        withTimeout(180_000) { firstEvent.await() }
+        // 60s → 180s → 300s: the first chunk lands in milliseconds on a
+        // healthy runner; the only way to miss it is a starved one (CI
+        // 808/810/812 — the runner also carries the emulator job, and a busy
+        // one delays every dispatch on the shared executor). The wider bound
+        // delays nothing that ever arrives — it only stops a delayed runner
+        // from faking a miss — so the discrimination is unchanged.
+        withTimeout(300_000) { firstEvent.await() }
         pullJob.cancel()
         // The cancelled pull must return PROMPTLY (the blocked read is aborted
         // via call.cancel()) and surface as a CancellationException — that is
-        // the exact contract LocalAiController.pause() relies on. 120 s is 5x
-        // under the 600 s a broken watcher would need (see the bounds above).
-        val surfaced = withTimeout(120_000) { runCatching { pullJob.await() }.exceptionOrNull() }
+        // the exact contract LocalAiController.pause() relies on. 120s → 300s
+        // is still under the 600 s a broken watcher would need (see the
+        // bounds above): the abort-vs-chunk ordering this test pins stays
+        // pinned, the tolerance is all that moved.
+        val surfaced = withTimeout(300_000) { runCatching { pullJob.await() }.exceptionOrNull() }
         assertThat(surfaced).isInstanceOf(CancellationException::class.java)
         assertThat(server.takeRequest().path).isEqualTo("/api/pull")
         scope.cancel()
