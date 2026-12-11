@@ -705,15 +705,14 @@ private fun EngineViewHost(viewModel: BrowserViewModel) {
                 // The owners the SwipeRefreshLayout itself received from
                 // AndroidView, handed down to the container the WebView will
                 // actually live in — set BEFORE addView, so the child is born
-                // into a tree that already answers them. IMPORTED, not
-                // fully-qualified: these are top-level functions whose
-                // @JvmName files collide with class names in the same
-                // package, and the Kotlin resolver refuses the qualified form
-                // (two CI runs red on exactly that) — the import form is how
-                // androidx itself calls them.
-                setViewTreeLifecycleOwner(this, findViewTreeLifecycleOwner(this))
-                setViewTreeViewModelStoreOwner(this, findViewTreeViewModelStoreOwner(this))
-                setViewTreeSavedStateRegistryOwner(this, findViewTreeSavedStateRegistryOwner(this))
+                // into a tree that already answers them. These are View
+                // EXTENSION functions (androidx.lifecycle / androidx.savedstate
+                // @JvmName files — the import form is how androidx itself
+                // calls them): the receiver is this SwipeRefreshLayout, so no
+                // explicit view argument.
+                setViewTreeLifecycleOwner(findViewTreeLifecycleOwner())
+                setViewTreeViewModelStoreOwner(findViewTreeViewModelStoreOwner())
+                setViewTreeSavedStateRegistryOwner(findViewTreeSavedStateRegistryOwner())
                 addView(frame)
                 // Scroll-up reachability is the child's, not this container's:
                 // SwipeRefreshLayout's own canChildScrollUp() would consult
