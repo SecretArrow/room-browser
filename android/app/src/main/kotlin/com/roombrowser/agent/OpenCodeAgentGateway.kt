@@ -33,6 +33,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -44,19 +45,33 @@ import kotlin.coroutines.resumeWithException
  * gateway bridges both directions while keeping [AgentLoop] untouched:
  *
  *  - Outbound: only the messages not yet sent are posted (delta) as ONE
- *    `POST /session/{id}/message` (system → labelled text, tool results →
- *    "TOOL RESULT" labels). The server-side session keeps the context, so
- *    nothing is ever re-sent.
- *  - Inbound: `GET /session/{id}/message` is polled; newly appearing
- *    assistant text is streamed to the UI in deltas, then parsed with
- *    [OpenCodeToolCallParser] — the model is instructed (first message of
- *    the session) to emit tool calls as JSON blocks because opencode has no
- *    browser tools. Parsed calls become real [ChatMessage.toolCalls].
+ *    prompt text (system → labelled text, tool results → "TOOL RESULT"
+ *    labels). The server-side session keeps the context, so nothing is ever
+ *    re-sent. The model is instructed (first message of the session) to emit
+ *    browser tool calls as JSON blocks because opencode has no native
+ *    browser tools; parsed calls become real [ChatMessage.toolCalls].
+ *
+ *  - Auth: HTTP Basic, fixed username `opencode`, password = the server
+ *    password (`OPENCODE_PASSWORD` on the host). The apiKey field of the
+ *    provider carries that password.
+ *
+ *  - Transport (v2 API, `opencode serve` current): `POST /api/session` to
+ *    create, `POST /api/session/{id}/prompt` to queue the turn (it returns
+ *    once queued, not when finished), then the GLOBAL SSE stream
+ *    `GET /api/event` is followed — `session.text.delta` / `session.reasoning.delta`
+ *    stream live, `session.execution.succeeded|failed|interrupted` ends the
+ *    turn — and the transcript settles from `GET /api/session/{id}/message`.
+ *    Cancelling the turn calls `POST /api/session/{id}/interrupt`, so Stop
+ *    actually stops the server-side agent.
+ *
+ *  - Fallback (v1 servers, older `opencode serve`): `POST /session/{id}/message`
+ *    + polling `GET /session/{id}/message` — the pre-v2 flow, selected
+ *    automatically when the v2 routes answer 404.
  *
  * A turn that was trimmed by the loop (history shrank) transparently starts
  * a fresh opencode session and replays the visible history.
  *
- * Screenshots are NOT supported — the server API carries text only, so
+ * Screenshots are NOT supported — the bridge carries text only, so
  * [AgentVisionSupport] reports OPENCODE as unable and the caller must refuse
  * before a request is built.
  */
@@ -73,7 +88,7 @@ class OpenCodeAgentGateway(
 
     private val callFactory: OkHttpClient = client.newBuilder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS) // per-request (polls are fast)
+        .readTimeout(60, TimeUnit.SECONDS) // per-read (heartbeats keep SSE alive)
         .writeTimeout(60, TimeUnit.SECONDS)
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(true)
@@ -92,6 +107,9 @@ class OpenCodeAgentGateway(
     private var sentCount = 0
     private var introSent = false
     private val consumedIds = mutableSetOf<String>()
+    // null = not probed yet; true = v2 API; false = v1 fallback.
+    private var serverV2: Boolean? = null
+    private var lastModel: String? = null
 
     // ------------------------------------------------------------------ chat
 
@@ -110,34 +128,27 @@ class OpenCodeAgentGateway(
         }
 
         val sid = ensureSession()
+        maybeSwitchModel(sid, request.model)
         val delta = messages.drop(sentCount)
         val outgoing = buildOutgoing(delta, request.tools)
 
-        val body = OpenCodeWire.messageBody(request.model, outgoing)
-        val post = Request.Builder()
-            .url("$base/session/$sid/message")
-            .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .header("Accept", "application/json")
-            // A CLI-gated host refuses the app's own name: see AgentClientIdentity.
-            .header("User-Agent", AgentClientIdentity.userAgent(base))
-        if (apiKey.isNotBlank()) post.header("Authorization", "Bearer $apiKey")
-
-        val response = execute(post.build())
         try {
-            if (!response.isSuccessful) throw AgentHttpException(response.code, errorBody(response))
-        } finally {
-            runCatching { response.close() }
+            sendPrompt(sid, outgoing, request.model)
+            sentCount = messages.size
+
+            val rawText = awaitReply(sid, events)
+            val parsed = OpenCodeToolCallParser.parse(rawText, enabled = request.tools != null)
+            ChatMessage(
+                role = "assistant",
+                content = parsed.text.ifBlank { rawText.take(200) }.ifBlank { null },
+                toolCalls = parsed.toolCalls.takeIf { it.isNotEmpty() }
+            )
+        } catch (e: CancellationException) {
+            // The user pressed Stop: tell the server to drop the run too,
+            // otherwise the PC-side agent keeps burning tokens.
+            runCatching { interrupt(sid) }
+            throw e
         }
-
-        sentCount = messages.size
-
-        val rawText = awaitAssistant(sid, events)
-        val parsed = OpenCodeToolCallParser.parse(rawText, enabled = request.tools != null)
-        ChatMessage(
-            role = "assistant",
-            content = parsed.text.ifBlank { rawText.take(200) }.ifBlank { null },
-            toolCalls = parsed.toolCalls.takeIf { it.isNotEmpty() }
-        )
     }
 
     /**
@@ -188,7 +199,130 @@ class OpenCodeAgentGateway(
         """.trimMargin()
     }
 
-    // ------------------------------------------------------------------ poll
+    // ---------------------------------------------------------------- reply
+
+    /**
+     * Waits for the assistant reply: v2 follows the global SSE event stream
+     * (live deltas, execution end as the completion signal) and then settles
+     * the final text/usage from the transcript endpoint; v1 (or an SSE
+     * connection that fails outright) falls back to transcript polling.
+     */
+    private suspend fun awaitReply(
+        sid: String,
+        events: suspend (StreamEvent) -> Unit
+    ): String = withContext(Dispatchers.IO) {
+        if (serverV2 == false) return@withContext awaitAssistant(sid, events)
+
+        val streamed = StringBuilder()
+        val sseWorked = runCatching { followEventStream(sid, events, streamed) }.getOrDefault(false)
+        if (!sseWorked && streamed.isEmpty()) {
+            // v2 without a usable event stream (proxy strips SSE etc.) —
+            // the polling path reads the same transcript endpoint.
+            return@withContext awaitAssistant(sid, events)
+        }
+
+        // Settle from the transcript: authoritative text + usage + consume.
+        val final = fetchMessages(sid)
+            .filter { it.role == "assistant" && it.text.isNotBlank() && (it.id == null || it.id !in consumedIds) }
+            .lastOrNull()
+        if (final != null) {
+            final.id?.let { consumedIds.add(it) }
+            final.usage?.let { events(StreamEvent.Usage(it.promptTokens, it.completionTokens)) }
+        }
+        val text = final?.text?.ifBlank { null } ?: streamed.toString()
+        text.ifBlank {
+            throw AgentHttpException(-1, "opencode did not produce an assistant reply within ${pollTotal / 1000}s")
+        }
+    }
+
+    /**
+     * Reads `GET /api/event` (the one global SSE stream) until the session's
+     * execution ends. Deltas are forwarded live; returns true when the
+     * stream connected and was followed (even to EOF), false when the
+     * connection itself failed — callers then use the polling path.
+     */
+    private suspend fun followEventStream(
+        sid: String,
+        events: suspend (StreamEvent) -> Unit,
+        streamed: StringBuilder
+    ): Boolean {
+        val builder = Request.Builder()
+            .url("$base/api/event")
+            .get()
+            .header("Accept", "text/event-stream")
+            .header("User-Agent", AgentClientIdentity.userAgent(base))
+        authHeader()?.let { builder.header("Authorization", it) }
+
+        val response = execute(builder.build())
+        try {
+            if (!response.isSuccessful) return false
+            val source = response.body?.byteStream()?.buffered() ?: return false
+            val deadline = System.currentTimeMillis() + pollTotal
+            while (System.currentTimeMillis() < deadline) {
+                if (!currentCoroutineContext().isActive) throw CancellationException("opencode event stream cancelled")
+                val line = runCatching { source.readLn() }.getOrNull() ?: break // EOF
+                if (!line.startsWith("data:")) continue // heartbeats/comments/blanks
+                val payload = line.removePrefix("data:").trim()
+                if (payload.isEmpty()) continue
+                val event = runCatching {
+                    AgentJson.parseToJsonElement(payload) as? JsonObject
+                }.getOrNull() ?: continue
+                handleEvent(event, sid, events, streamed)?.let { done -> if (done) return true }
+            }
+            return true // EOF/deadline — settle from the transcript
+        } finally {
+            runCatching { response.close() }
+        }
+    }
+
+    /** Returns true when this event means "the session's turn ended". */
+    private suspend fun handleEvent(
+        event: JsonObject,
+        sid: String,
+        events: suspend (StreamEvent) -> Unit,
+        streamed: StringBuilder
+    ): Boolean {
+        val data = event["data"] as? JsonObject ?: return false
+        // sessionID lives in data on execution events, on the durable
+        // envelope's aggregateID for persisted ones — and is simply ABSENT on
+        // bare deltas (they belong to whatever session is streaming). Absent
+        // on this single-session connection means "ours"; a mismatched
+        // explicit id means another session's event and is dropped.
+        val ref = (data["sessionID"] as? JsonPrimitive)?.contentOrNull
+            ?: (event["durable"] as? JsonObject)
+                ?.get("aggregateID")?.let { (it as? JsonPrimitive)?.contentOrNull }
+        if (ref != null && ref != sid) return false
+        when ((event["type"] as? JsonPrimitive)?.contentOrNull) {
+            "session.text.delta" -> {
+                val delta = (data["delta"] as? JsonPrimitive)?.contentOrNull ?: return false
+                if (delta.isNotEmpty()) {
+                    streamed.append(delta)
+                    events(StreamEvent.Text(delta))
+                }
+            }
+            "session.reasoning.delta" -> {
+                val delta = (data["delta"] as? JsonPrimitive)?.contentOrNull ?: return false
+                if (delta.isNotEmpty()) events(StreamEvent.Thinking(delta))
+            }
+            "session.execution.succeeded", "session.execution.failed",
+            "session.execution.interrupted", "session.idle" -> return true
+        }
+        return false
+    }
+
+    /** Single line read that treats CR as part of the terminator. */
+    private fun java.io.InputStream.readLn(): String {
+        val sb = StringBuilder()
+        while (true) {
+            val b = read()
+            if (b == -1) { if (sb.isEmpty()) return ""; break }
+            if (b == '\n'.code) break
+            if (b != '\r'.code) sb.append(b.toChar())
+        }
+        return sb.toString()
+    }
+
+    // ---------------------------------------------------------------- poll (v1 / SSE-less fallback)
 
     private class OpMessage(
         val id: String?,
@@ -199,7 +333,7 @@ class OpenCodeAgentGateway(
     )
 
     /**
-     * Polls `GET /session/{id}/message` until a NEW assistant message appears
+     * Polls the transcript endpoint until a NEW assistant message appears
      * (id not yet consumed) and stabilizes; emits text deltas for streaming.
      */
     private suspend fun awaitAssistant(
@@ -266,12 +400,15 @@ class OpenCodeAgentGateway(
         lastText.ifBlank { throw AgentHttpException(-1, "opencode did not produce an assistant reply within ${pollTotal / 1000}s") }
     }
 
+    private fun transcriptPath(sid: String): String =
+        if (serverV2 == true) "$base/api/session/$sid/message?order=asc" else "$base/session/$sid/message"
+
     private suspend fun fetchMessages(sid: String): List<OpMessage> {
         val builder = Request.Builder()
-            .url("$base/session/$sid/message")
+            .url(transcriptPath(sid))
             .get()
             .header("Accept", "application/json")
-        if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer $apiKey")
+        authHeader()?.let { builder.header("Authorization", it) }
         val response = execute(builder.build())
         try {
             val text = response.body?.string() ?: ""
@@ -282,7 +419,12 @@ class OpenCodeAgentGateway(
         }
     }
 
-    /** Lenient parser: bare array, {items:[...]}, {messages:[...]} or {data:[...]}. */
+    /**
+     * Lenient parser for BOTH generations: bare array, {items:[…]},
+     * {messages:[…]}, {data:[…]}; per item v1 `role`+`parts`, v2
+     * `type`+`content` — the part shape `{"type":"text","text":…}` is
+     * identical in both, so one extractor covers both eras.
+     */
     private fun parseMessages(body: String): List<OpMessage> = runCatching {
         val root = AgentJson.parseToJsonElement(body.trim())
         val items = when (root) {
@@ -295,10 +437,12 @@ class OpenCodeAgentGateway(
         items.mapNotNull { el ->
             val wrapper = el as? JsonObject ?: return@mapNotNull null
             val msg = wrapper["message"] as? JsonObject ?: wrapper
-            val role = (msg["role"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            val role = (msg["role"] as? JsonPrimitive)?.contentOrNull
+                ?: (msg["type"] as? JsonPrimitive)?.contentOrNull
+                ?: return@mapNotNull null
             val id = (msg["id"] as? JsonPrimitive)?.contentOrNull
                 ?: (wrapper["id"] as? JsonPrimitive)?.contentOrNull
-            val parts = msg["parts"] as? JsonArray
+            val parts = msg["parts"] as? JsonArray ?: msg["content"] as? JsonArray
             val text = parts.orEmpty().mapNotNull { p ->
                 val po = p as? JsonObject ?: return@mapNotNull null
                 if ((po["type"] as? JsonPrimitive)?.contentOrNull == "text") {
@@ -306,10 +450,9 @@ class OpenCodeAgentGateway(
                 } else null
             }.joinToString("")
             // opencode reports per-message token counts on the message info
-            // ("tokens": {"input": …, "output": …}) in the builds this
-            // targets; shapes without them read as null, and a null pair
-            // yields no usage at all — the count is taken from the wire or
-            // not taken, never invented.
+            // ("tokens": {"input": …, "output": …}); shapes without them read
+            // as null, and a null pair yields no usage at all — the count is
+            // taken from the wire or not taken, never invented.
             val tokens = msg["tokens"] as? JsonObject
             OpMessage(
                 id,
@@ -323,16 +466,56 @@ class OpenCodeAgentGateway(
         }
     }.getOrDefault(emptyList())
 
-    // ---------------------------------------------------------------- session
+    // ---------------------------------------------------------------- session & send
+
+    /** Fixed Basic username required by every opencode server build. */
+    private fun authHeader(): String? {
+        if (apiKey.isBlank()) return null
+        val raw = Base64.getEncoder().encodeToString("opencode:$apiKey".toByteArray())
+        return "Basic $raw"
+    }
+
+    private fun jsonBody(json: String) = json.toRequestBody("application/json; charset=utf-8".toMediaType())
 
     private suspend fun ensureSession(): String {
         sessionId?.let { return it }
+
+        // v2 first: POST /api/session {"title": …} → {data:{id}} or {id}.
+        runCatching {
+            val post = Request.Builder()
+                .url("$base/api/session")
+                .post(jsonBody("""{"title":"Room Browser Agent"}"""))
+                .header("Accept", "application/json")
+                .header("User-Agent", AgentClientIdentity.userAgent(base))
+            authHeader()?.let { post.header("Authorization", it) }
+            val response = execute(post.build())
+            try {
+                if (response.code == 404) throw V1Fallback()
+                if (!response.isSuccessful) throw AgentHttpException(response.code, errorBody(response))
+                val text = response.body?.string() ?: ""
+                val root = runCatching { AgentJson.parseToJsonElement(text.trim()) as? JsonObject }.getOrNull()
+                val id = root?.let { obj ->
+                    (obj["id"] as? JsonPrimitive)?.contentOrNull
+                        ?: (obj["data"] as? JsonObject)?.let { (it["id"] as? JsonPrimitive)?.contentOrNull }
+                } ?: throw AgentHttpException(-1, "opencode returned a session without an id")
+                serverV2 = true
+                sessionId = id
+                return id
+            } finally {
+                runCatching { response.close() }
+            }
+        }.onFailure {
+            if (it is V1Fallback) throw it
+        }
+        // v1 fallback: POST /session.
+        serverV2 = false
         val body = OpenCodeWire.createSessionBody("Room Browser Agent")
         val builder = Request.Builder()
             .url("$base/session")
-            .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .post(jsonBody(body))
             .header("Accept", "application/json")
-        if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer $apiKey")
+            .header("User-Agent", AgentClientIdentity.userAgent(base))
+        authHeader()?.let { builder.header("Authorization", it) }
         val response = execute(builder.build())
         try {
             val text = response.body?.string() ?: ""
@@ -351,15 +534,114 @@ class OpenCodeAgentGateway(
         }
     }
 
+    /** Signals the v1 fallback path without noise. */
+    private class V1Fallback : Exception()
+
+    /**
+     * v2: `POST /api/session/:id/prompt` (returns once QUEUED — streaming is
+     * the event stream's job). 404 → v1: `POST /session/:id/message`.
+     */
+    private suspend fun sendPrompt(sid: String, text: String, model: String?) {
+        if (serverV2 != false) {
+            // Manual JSON escaping — the text is a JSON string payload.
+            val bodyText = text.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+            val post = Request.Builder()
+                .url("$base/api/session/$sid/prompt")
+                .post(jsonBody("{\"text\":\"$bodyText\"}"))
+                .header("Accept", "application/json")
+                .header("User-Agent", AgentClientIdentity.userAgent(base))
+            authHeader()?.let { post.header("Authorization", it) }
+            val response = execute(post.build())
+            try {
+                if (response.code == 404) {
+                    serverV2 = false
+                } else if (!response.isSuccessful) {
+                    throw AgentHttpException(response.code, errorBody(response))
+                } else {
+                    serverV2 = true
+                    return
+                }
+            } finally {
+                runCatching { response.close() }
+            }
+        }
+
+        // v1 path (or a v2 server that lost the route): the classic message post.
+        val body = OpenCodeWire.messageBody(model, text)
+        val post = Request.Builder()
+            .url("$base/session/$sid/message")
+            .post(jsonBody(body))
+            .header("Accept", "application/json")
+            .header("User-Agent", AgentClientIdentity.userAgent(base))
+        authHeader()?.let { post.header("Authorization", it) }
+        val response = execute(post.build())
+        try {
+            if (!response.isSuccessful) throw AgentHttpException(response.code, errorBody(response))
+        } finally {
+            runCatching { response.close() }
+        }
+    }
+
+    /** Best-effort per-session model switch (v2 only): ignored on failure. */
+    private suspend fun maybeSwitchModel(sid: String, model: String?) {
+        if (serverV2 != true || model.isNullOrBlank() || !model.contains("/")) return
+        if (model == lastModel) return
+        lastModel = model
+        runCatching {
+            val providerID = model.substringBefore('/')
+            val modelID = model.substringAfter('/')
+            val post = Request.Builder()
+                .url("$base/api/session/$sid/model")
+                .post(jsonBody("""{"model":{"id":"$modelID","providerID":"$providerID"}}"""))
+                .header("Accept", "application/json")
+            authHeader()?.let { post.header("Authorization", it) }
+            val response = execute(post.build())
+            runCatching { response.close() }
+        }
+    }
+
+    /** v2 `POST /api/session/:id/interrupt`; v1 servers get `POST …/abort`. */
+    private suspend fun interrupt(sid: String) {
+        val path = if (serverV2 != false) "/api/session/$sid/interrupt" else "/session/$sid/abort"
+        val post = Request.Builder()
+            .url("$base$path")
+            .post(jsonBody("{}"))
+            .header("Accept", "application/json")
+        authHeader()?.let { post.header("Authorization", it) }
+        val response = execute(post.build())
+        runCatching { response.close() }
+    }
+
     // ---------------------------------------------------------------- models
 
     override suspend fun listModels(): List<String> {
+        // v2: GET /api/model → {data:[Model.Info]} with providerID/modelID.
+        runCatching {
+            val builder = Request.Builder()
+                .url("$base/api/model")
+                .get()
+                .header("Accept", "application/json")
+            authHeader()?.let { builder.header("Authorization", it) }
+            val response = execute(builder.build())
+            try {
+                if (!response.isSuccessful) return@runCatching
+                val models = parseModelsV2(response.body?.string() ?: "")
+                if (models.isNotEmpty()) {
+                    serverV2 = true
+                    return models
+                }
+            } finally {
+                runCatching { response.close() }
+            }
+        }
+        // v1 chain.
         for (endpoint in listOf("/provider", "/config/providers")) {
             val builder = Request.Builder()
                 .url("$base$endpoint")
                 .get()
                 .header("Accept", "application/json")
-            if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer $apiKey")
+            authHeader()?.let { builder.header("Authorization", it) }
             val response = execute(builder.build())
             try {
                 val text = response.body?.string() ?: ""
@@ -375,7 +657,7 @@ class OpenCodeAgentGateway(
             .url("$base/models")
             .get()
             .header("Accept", "application/json")
-        if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer $apiKey")
+        authHeader()?.let { builder.header("Authorization", it) }
         val response = execute(builder.build())
         try {
             val text = response.body?.string() ?: ""
@@ -384,7 +666,7 @@ class OpenCodeAgentGateway(
             if (models.isEmpty()) {
                 throw AgentHttpException(
                     response.code,
-                    "opencode returned no models at /provider — is `opencode serve` running and reachable?"
+                    "opencode returned no models at /api/model — is `opencode serve` running and reachable?"
                 )
             }
             return models
@@ -392,6 +674,25 @@ class OpenCodeAgentGateway(
             runCatching { response.close() }
         }
     }
+
+    private fun parseModelsV2(body: String): List<String> = runCatching {
+        val root = AgentJson.parseToJsonElement(body.trim())
+        val items = when (root) {
+            is JsonArray -> root
+            is JsonObject -> root["data"] as? JsonArray
+            else -> null
+        } ?: return emptyList()
+        items.mapNotNull { el ->
+            val m = el as? JsonObject ?: return@mapNotNull null
+            val providerID = (m["providerID"] as? JsonPrimitive)?.contentOrNull
+            val modelID = (m["modelID"] as? JsonPrimitive)?.contentOrNull
+            if (!providerID.isNullOrEmpty() && !modelID.isNullOrEmpty()) {
+                "$providerID/$modelID"
+            } else {
+                (m["id"] as? JsonPrimitive)?.contentOrNull
+            }
+        }.filter { it.isNotBlank() }
+    }.getOrDefault(emptyList())
 
     // ---------------------------------------------------------------- utils
 

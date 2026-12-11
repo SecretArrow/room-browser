@@ -66,8 +66,10 @@ class OpenCodeAgentGatewayTest {
             ```
         """.trimIndent()
 
-        // 1st chat(): create session → post message → poll once (tool block
-        // completes immediately, no stability wait needed).
+        // 1st chat(): v2 probe (POST /api/session) answers 404 → v1 chain:
+        // create session → post message → poll once (tool block completes
+        // immediately, no stability wait needed).
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setBody("""{"id":"s1"}"""))
         server.enqueue(MockResponse().setBody("{}"))
         server.enqueue(
@@ -99,9 +101,14 @@ class OpenCodeAgentGatewayTest {
             .isEqualTo("""{"url":"https://example.com"}""")
         assertThat(first.content).isEqualTo("Opening the page now.")
 
+        val probe = server.takeRequest()
+        assertThat(probe.path).isEqualTo("/api/session")
         val createRequest = server.takeRequest()
         assertThat(createRequest.path).isEqualTo("/session")
-        assertThat(createRequest.getHeader("Authorization")).isEqualTo("Bearer test-key")
+        // v1 servers still accept the Basic scheme (user "opencode").
+        assertThat(createRequest.getHeader("Authorization")).isEqualTo(
+            "Basic " + java.util.Base64.getEncoder().encodeToString("opencode:test-key".toByteArray())
+        )
         assertThat(createRequest.body.readUtf8()).contains("\"title\"")
 
         val post1 = server.takeRequest()
@@ -116,7 +123,7 @@ class OpenCodeAgentGatewayTest {
         assertThat(post1Body).contains("search_web")
         server.takeRequest() // poll GET
 
-        // 2nd chat(): only the delta (assistant + tool result) is posted.
+        // 2nd chat(): v1 already selected — no probe; only the delta (assistant + tool result) is posted.
         server.enqueue(MockResponse().setBody("{}"))
         repeat(4) {
             server.enqueue(
@@ -160,6 +167,7 @@ class OpenCodeAgentGatewayTest {
 
     @Test
     fun `listModels flattens provider slash model ids`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(
             MockResponse().setBody(
                 """[{"id":"anthropic","models":[{"id":"claude-sonnet-4"}]},{"id":"opencode","models":[{"id":"dev"}]}]"""
@@ -167,19 +175,66 @@ class OpenCodeAgentGatewayTest {
         )
         val models = gateway.listModels()
         assertThat(models).containsExactly("anthropic/claude-sonnet-4", "opencode/dev").inOrder()
+        assertThat(server.takeRequest().path).isEqualTo("/api/model")
         assertThat(server.takeRequest().path).isEqualTo("/provider")
     }
 
     @Test
     fun `listModels falls back to config providers endpoint`() = runTest {
         server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(
             MockResponse().setBody("""{"groq":{"models":{"llama-3.3-70b":{}}}}""")
         )
         val models = gateway.listModels()
         assertThat(models).containsExactly("groq/llama-3.3-70b")
+        assertThat(server.takeRequest().path).isEqualTo("/api/model")
         assertThat(server.takeRequest().path).isEqualTo("/provider")
         assertThat(server.takeRequest().path).isEqualTo("/config/providers")
+    }
+
+    @Test
+    fun `v2 api - session prompt sse stream and models`() = runTest {
+        // create (v2 envelope {data:{id}}) → prompt → SSE /api/event with live
+        // deltas + execution.succeeded → transcript settle.
+        server.enqueue(MockResponse().setBody("""{"data":{"id":"s2"}}"""))
+        server.enqueue(MockResponse().setBody("""{"data":{"type":"user"}}"""))
+        val sse = "data: {\"type\":\"server.connected\",\"data\":{}}\n\n" +
+            "data: {\"type\":\"session.text.delta\",\"data\":{\"delta\":\"Hello \"}}\n\n" +
+            "data: {\"type\":\"session.text.delta\",\"data\":{\"delta\":\"there\"}}\n\n" +
+            "data: {\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"s2\"}}\n\n"
+        server.enqueue(MockResponse().setBody(sse).setHeader("Content-Type", "text/event-stream"))
+        server.enqueue(MockResponse().setBody(
+            """{"data":[{"type":"user","id":"u1"},{"type":"assistant","id":"a1","content":[{"type":"text","text":"Hello there"}],"tokens":{"input":10,"output":3}}]}"""
+        ))
+
+        val streamed = StringBuilder()
+        val reply = gateway.chat(
+            ChatRequest(
+                model = "anthropic/claude-sonnet-5",
+                messages = mutableListOf(ChatMessage(role = "user", content = "hi")),
+                stream = true
+            ),
+            events = { if (it is StreamEvent.Text) streamed.append(it.text) }
+        )
+        assertThat(streamed.toString()).isEqualTo("Hello there")
+        assertThat(reply.content).isEqualTo("Hello there")
+
+        assertThat(server.takeRequest().path).isEqualTo("/api/session")
+        val prompt = server.takeRequest()
+        assertThat(prompt.path).isEqualTo("/api/session/s2/prompt")
+        assertThat(prompt.getHeader("Authorization")).isEqualTo(
+            "Basic " + java.util.Base64.getEncoder().encodeToString("opencode:test-key".toByteArray())
+        )
+        assertThat(prompt.body.readUtf8()).contains("\"text\":\"hi\"")
+        assertThat(server.takeRequest().path).isEqualTo("/api/event")
+
+        // models straight from GET /api/model.
+        server.enqueue(MockResponse().setBody(
+            """{"data":[{"providerID":"anthropic","modelID":"claude-sonnet-5"},{"providerID":"opencode","modelID":"dev"}]}"""
+        ))
+        assertThat(gateway.listModels())
+            .containsExactly("anthropic/claude-sonnet-5", "opencode/dev").inOrder()
     }
 
     @Test
@@ -191,6 +246,7 @@ class OpenCodeAgentGatewayTest {
             pollIntervalMs = 10,
             pollTotalMs = 300
         )
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setBody("""{"id":"s1"}"""))
         server.enqueue(MockResponse().setBody("{}"))
         repeat(60) { server.enqueue(MockResponse().setBody("""{"items":[]}""")) }

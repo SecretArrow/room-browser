@@ -100,6 +100,12 @@ data class ProviderPreset(
 )
 
 val PROVIDER_PRESETS: List<ProviderPreset> = listOf(
+    // OpenCode Serve FIRST, above everything (incl. OpenRouter): the deepest
+    // integration in the roster — Basic auth (fixed user "opencode", password
+    // = OPENCODE_PASSWORD), the v2 API (POST /api/session, /api/session/:id/
+    // prompt queueing, live SSE /api/event, interrupt on Stop, /api/model
+    // model list) with an automatic v1 fallback for older servers.
+    ProviderPreset("OpenCode Serve", "http://localhost:4096", AgentProviderEntity.PROTOCOL_OPENCODE),
     ProviderPreset("Z.ai", "https://api.z.ai/api/paas/v4", "OPENAI"),
     ProviderPreset("OpenAI", "https://api.openai.com/v1", "OPENAI"),
     ProviderPreset("OpenRouter", "https://openrouter.ai/api/v1", "OPENAI"),
@@ -123,7 +129,6 @@ val PROVIDER_PRESETS: List<ProviderPreset> = listOf(
     ProviderPreset("Ollama (OpenAI /v1)", "http://localhost:11434/v1", "OPENAI"),
     ProviderPreset("Ollama native", "http://localhost:11434", "OLLAMA"),
     ProviderPreset("LM Studio (this device)", "http://localhost:1234/v1", "OPENAI"),
-    ProviderPreset("OpenCode (opencode serve)", "http://localhost:4096", "OPENCODE"),
     ProviderPreset("Custom", "", "OPENAI")
 )
 
@@ -520,7 +525,10 @@ private fun ProviderEditorRoot(
                 Text(
                     "Run `opencode serve` on your PC/NAS (default port 4096), then point this to it, " +
                         "e.g. http://192.168.1.10:4096 — keep it on a private LAN or VPN (Tailscale), " +
-                        "never expose the port to the internet. The model list is fetched from GET /provider.",
+                        "never expose the port to the internet. The password is the server's " +
+                        "OPENCODE_PASSWORD (sent as HTTP Basic, fixed user \"opencode\"). The model " +
+                        "list is fetched live from the server (GET /api/model on current builds, " +
+                        "GET /provider on older ones), and pressing Stop interrupts the server-side run.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -675,6 +683,10 @@ private fun ProviderEditorRoot(
                 label = {
                     Text(
                         when {
+                            protocol == AgentProviderEntity.PROTOCOL_OPENCODE && apiKey.isBlank() ->
+                                "Server password (OPENCODE_PASSWORD — optional on a trusted LAN)"
+                            protocol == AgentProviderEntity.PROTOCOL_OPENCODE ->
+                                "Server password (OPENCODE_PASSWORD)"
                             editing != null && hasKey && apiKey.isBlank() -> "API key (kept)"
                             apiKey.isBlank() -> "API key (optional — local servers need none)"
                             else -> "API key"
