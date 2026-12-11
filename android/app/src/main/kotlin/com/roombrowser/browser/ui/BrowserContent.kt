@@ -724,8 +724,9 @@ private fun EngineViewHost(viewModel: BrowserViewModel) {
                 // knows whether its content is scrolled up. Empty container =
                 // no page yet = pull-to-refresh is exactly what should fire.
                 setOnChildScrollUpCallback { _, child ->
-                    child != null && (0 until child.childCount).any {
-                        child.getChildAt(it).canScrollVertically(-1)
+                    val group = child as? ViewGroup
+                    group != null && (0 until group.childCount).any {
+                        group.getChildAt(it).canScrollVertically(-1)
                     }
                 }
             }
@@ -741,21 +742,28 @@ private fun EngineViewHost(viewModel: BrowserViewModel) {
             // engine could come up (CI runs 794-799: every engine suite red
             // with the mock server never seeing a single request, while the
             // suites that attach into their own bare FrameLayout stayed
-            // green). Locate the frame by TYPE, not by index.
-            val frame = (0 until swipe.childCount)
+            // green). Locate the frame by TYPE, not by index, and skip the
+            // attach when it is absent (teardown): a lambda return is
+            // prohibited in the update block, so the null case falls through
+            // as a no-op.
+            (0 until swipe.childCount)
                 .map { swipe.getChildAt(it) }
                 .filterIsInstance<FrameLayout>()
-                .firstOrNull() ?: return@update
-            // Swap-in semantics for the ACTIVE tab's engine. Attaching and
-            // detaching is the ENGINE's business — GeckoView requires its
-            // session to be released before another is attached, and a bare
-            // addView/removeView cannot express that — so the host hands the
-            // swap to the ViewModel, which goes through the facade. This runs
-            // on EVERY engine swap (activeSession is Compose state), even when
-            // pageState alone would not have recomposed, and it also fires the
-            // navigation/restore queued while the engine had no parent (see
-            // BrowserViewModel.runWhenAttached).
-            viewModel.attachActiveSessionTo(frame)
+                .firstOrNull()
+                ?.also { frame ->
+                    // Swap-in semantics for the ACTIVE tab's engine.
+                    // Attaching and detaching is the ENGINE's business —
+                    // GeckoView requires its session to be released before
+                    // another is attached, and a bare addView/removeView
+                    // cannot express that — so the host hands the swap to
+                    // the ViewModel, which goes through the facade. This
+                    // runs on EVERY engine swap (activeSession is Compose
+                    // state), even when pageState alone would not have
+                    // recomposed, and it also fires the navigation/restore
+                    // queued while the engine had no parent (see
+                    // BrowserViewModel.runWhenAttached).
+                    viewModel.attachActiveSessionTo(frame)
+                }
         },
         onRelease = { swipe ->
             viewModel.detachAttachedSession()
