@@ -231,6 +231,14 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.process)
+    // Explicit for the ViewTree owner functions the engine host hands down to
+    // the WebView's container (setViewTreeLifecycleOwner &c): runtime-compose
+    // and viewmodel-compose carry these artifacts only transitively, and an
+    // `implementation`-scoped transitive does not reach the compile classpath
+    // — the fully-qualified calls were Unresolved in CI until these lines.
+    implementation(libs.androidx.lifecycle.runtime)
+    implementation(libs.androidx.lifecycle.viewmodel)
+    implementation(libs.androidx.savedstate)
     implementation(libs.androidx.navigation.compose)
 
     implementation(platform(libs.compose.bom))
