@@ -699,23 +699,24 @@ private fun EngineViewHost(viewModel: BrowserViewModel) {
                 // The owners the SwipeRefreshLayout itself received from
                 // AndroidView, handed down to the container the WebView will
                 // actually live in — set BEFORE addView, so the child is born
-                // into a tree that already answers them. The functions live in
-                // the lifecycle / savedstate artifacts (they moved out of
-                // compose.ui.platform when compose-ui 1.7 split them); the
-                // getters answer null until AndroidView has injected the
-                // owners into THIS view, which is exactly what happens in the
-                // factory's apply block on the main thread.
+                // into a tree that already answers them. The functions are the
+                // top-level ones from the lifecycle / savedstate artifacts
+                // (androidx.lifecycle, androidx.savedstate; @JvmName
+                // ViewTree*Owner files — the getters are findViewTree*, the
+                // setters setViewTree*), and the getters answer null until
+                // AndroidView has injected the owners into THIS view, which
+                // is exactly what happens in the factory's apply block.
                 androidx.lifecycle.setViewTreeLifecycleOwner(
                     this,
-                    androidx.lifecycle.getViewTreeLifecycleOwner(this)
+                    androidx.lifecycle.findViewTreeLifecycleOwner(this)
                 )
                 androidx.lifecycle.setViewTreeViewModelStoreOwner(
                     this,
-                    androidx.lifecycle.getViewTreeViewModelStoreOwner(this)
+                    androidx.lifecycle.findViewTreeViewModelStoreOwner(this)
                 )
                 androidx.savedstate.setViewTreeSavedStateRegistryOwner(
                     this,
-                    androidx.savedstate.getViewTreeSavedStateRegistryOwner(this)
+                    androidx.savedstate.findViewTreeSavedStateRegistryOwner(this)
                 )
                 addView(frame)
                 // Scroll-up reachability is the child's, not this container's:
@@ -726,7 +727,7 @@ private fun EngineViewHost(viewModel: BrowserViewModel) {
                 // View method — no engine type named here, see
                 // EngineBoundaryTest), else false: no page yet means
                 // pull-to-refresh is exactly what should fire.
-                setOnChildScrollUpCallback { _, child -> child.canScrollVertically(-1) }
+                setOnChildScrollUpCallback { _, child -> child?.canScrollVertically(-1) == true }
             }
         },
         update = { swipe ->
