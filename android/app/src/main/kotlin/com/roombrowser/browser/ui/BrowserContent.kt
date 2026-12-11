@@ -714,19 +714,38 @@ private fun EngineViewHost(viewModel: BrowserViewModel) {
                 setViewTreeViewModelStoreOwner(findViewTreeViewModelStoreOwner())
                 setViewTreeSavedStateRegistryOwner(findViewTreeSavedStateRegistryOwner())
                 addView(frame)
-                // Scroll-up reachability is the child's, not this container's:
+                // Scroll-up reachability is the ENGINE's, not this container's:
                 // SwipeRefreshLayout's own canChildScrollUp() would consult
-                // the FrameLayout — a plain container that never scrolls — and
-                // answer false forever, arming the gesture over every page
-                // scroll. Delegated to whichever engine view is attached (a
-                // View method — no engine type named here, see
-                // EngineBoundaryTest), else false: no page yet means
-                // pull-to-refresh is exactly what should fire.
-                setOnChildScrollUpCallback { _, child -> child?.canScrollVertically(-1) == true }
+                // mTarget — the FrameLayout, a plain container that never
+                // scrolls — and answer false forever, arming the gesture over
+                // every page scroll. The callback receives mTarget, so look
+                // one level down: whatever view the engine attached (a View
+                // method — no engine type named here, see EngineBoundaryTest)
+                // knows whether its content is scrolled up. Empty container =
+                // no page yet = pull-to-refresh is exactly what should fire.
+                setOnChildScrollUpCallback { _, child ->
+                    child != null && (0 until child.childCount).any {
+                        child.getChildAt(it).canScrollVertically(-1)
+                    }
+                }
             }
         },
         update = { swipe ->
-            val frame = swipe.getChildAt(0) as FrameLayout
+            // THE CIRCLE VIEW IS CHILD 0. SwipeRefreshLayout's constructor
+            // calls createProgressView(), which addView(mCircleView)s the
+            // spinner BEFORE the factory ever adds the engine frame — so the
+            // frame is child 1, and the original getChildAt(0) here returned
+            // the CircleImageView. Casting THAT to FrameLayout threw a
+            // ClassCastException inside the AndroidView update callback on
+            // every recomposition, killing the ':browser' activity before the
+            // engine could come up (CI runs 794-799: every engine suite red
+            // with the mock server never seeing a single request, while the
+            // suites that attach into their own bare FrameLayout stayed
+            // green). Locate the frame by TYPE, not by index.
+            val frame = (0 until swipe.childCount)
+                .map { swipe.getChildAt(it) }
+                .filterIsInstance<FrameLayout>()
+                .firstOrNull() ?: return@update
             // Swap-in semantics for the ACTIVE tab's engine. Attaching and
             // detaching is the ENGINE's business — GeckoView requires its
             // session to be released before another is attached, and a bare
