@@ -1681,6 +1681,25 @@ class BrowserViewModel(
             viewModelScope.launch {
                 downloadEngine.speeds.collect { downloadSpeeds = it }
             }
+            // HERE, not in observeFlows(): downloadEngine is lateinit and
+            // observeFlows() runs in the constructor, before initialize()
+            // assigns it — reading .completed there threw
+            // UninitializedPropertyAccessException on every startup and took
+            // the whole ':browser' process down with it (E2E's warmup could
+            // not even launch the app). The speeds collector above is the
+            // established pattern: same object, same after-assignment spot.
+            // A finished download surfaces IN the browser as well as in the
+            // shade: the snackbar carries an Open action (see [uiMessage]),
+            // the same confirmation Chrome's bottom bar gives.
+            viewModelScope.launch {
+                downloadEngine.completed.collect { (id, name) ->
+                    uiMessage.value = UiMessage(
+                        message = "Download complete · $name",
+                        actionLabel = "Open",
+                        onAction = { openDownload(id) }
+                    )
+                }
+            }
             appState.setActiveProfile(profileId.value)
             graph.profileRepo.touch(profileId, System.currentTimeMillis())
             loadSiteSettingsSnapshot()
@@ -1800,20 +1819,6 @@ class BrowserViewModel(
         }
         viewModelScope.launch {
             browserRepo.observeDownloads(profileId).collect { downloads = it }
-        }
-        // A finished download surfaces IN the browser as well as in the shade:
-        // the snackbar carries an Open action (see [uiMessage]), the same
-        // confirmation Chrome's bottom bar gives. Only this engine's completions
-        // land here — the flow belongs to the engine the ViewModel built for
-        // THIS profile, so a completion the user sees is always this profile's.
-        viewModelScope.launch {
-            downloadEngine.completed.collect { (id, name) ->
-                uiMessage.value = UiMessage(
-                    message = "Download complete · $name",
-                    actionLabel = "Open",
-                    onAction = { openDownload(id) }
-                )
-            }
         }
         viewModelScope.launch {
             appState.globalSettings.collect { globalSettings = it }
