@@ -1002,6 +1002,105 @@ class BrowserAgentController(
     }
 
     /**
+     * Chooses the opencode AGENT the server session runs as — build (the
+     * full edit/run agent), plan (read-only planning) or general (research).
+     * Persisted app-wide like every other agent setting, so the next turn's
+     * gateway reads it fresh; the chip in the chat header is the only editor.
+     */
+    fun setOpenCodeAgent(agent: String) {
+        scope.launch {
+            settings = appState.updateAgentSettings { it.copy(opencodeAgent = agent) }
+        }
+    }
+
+    /**
+     * The opencode session listing the "server sessions" dialog shows, or
+     * null when none has been loaded. Only ever populated for an OPENCODE
+     * provider (see [loadServerSessions]); cleared on dismiss.
+     */
+    var serverSessions by mutableStateOf<List<OpServerSession>?>(null)
+        private set
+
+    /** True while [loadServerSessions]'s fetch is in flight. */
+    var serverSessionsLoading by mutableStateOf(false)
+        private set
+
+    /** The provider id the shown listing belongs to, so a stale fetch never lands. */
+    private var serverSessionsProviderId: Long? = null
+
+    /**
+     * Fetches the server's own sessions for the active OPENCODE provider —
+     * the list the resume picker is built from. Failures surface as the
+     * panel's one-line message; the dialog simply stays closed on them.
+     */
+    fun loadServerSessions() {
+        val provider = activeProvider
+        if (provider == null) {
+            messages.value = "Configure an AI provider first (Agent → settings)"
+            return
+        }
+        if (provider.protocol != AgentProviderEntity.PROTOCOL_OPENCODE) {
+            messages.value = "Server sessions are an opencode-serve feature"
+            return
+        }
+        if (serverSessionsLoading) return
+        serverSessionsLoading = true
+        serverSessionsProviderId = provider.id
+        scope.launch {
+            try {
+                // Built DIRECTLY, not through the factory: withToolMode wraps
+                // an opencode gateway in PromptToolGateway, and the session
+                // listing is a listing — it has nothing to do with how a turn
+                // renders tool calls, so the wrapper's seam is not crossed.
+                val sessions = OpenCodeAgentGateway(callFactory, provider.baseUrl, apiKeyFor(provider).orEmpty())
+                    .listSessions()
+                // A provider switched mid-fetch must not inherit another
+                // provider's sessions.
+                if (serverSessionsProviderId == provider.id) serverSessions = sessions
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
+                messages.value = "Could not list server sessions: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                serverSessionsLoading = false
+            }
+        }
+    }
+
+    /** Closes the server-sessions dialog without picking anything. */
+    fun dismissServerSessions() {
+        serverSessions = null
+        serverSessionsProviderId = null
+    }
+
+    /**
+     * Points the active provider's NEXT turns at a server-side session to
+     * CONTINUE — [session] null means "start fresh server sessions again",
+     * which simply drops the remembered id. The turn itself does the adopting:
+     * its gateway resumes the id and sends only the newest message, so the
+     * server conversation receives the user's next words, not a replay.
+     */
+    fun resumeServerSession(session: OpServerSession?) {
+        val provider = activeProvider ?: return
+        scope.launch {
+            settings = appState.updateAgentSettings { current ->
+                val map = current.opencodeResumeSessions.toMutableMap()
+                if (session == null) map.remove(provider.id.toString())
+                else map[provider.id.toString()] = session.id
+                current.copy(opencodeResumeSessions = map)
+            }
+            dismissServerSessions()
+            val shown = session?.let {
+                "Continuing server session: ${it.title ?: it.id}${it.agent?.let { a -> " · $a" }.orEmpty()}"
+            } ?: "Next turn starts a fresh server session"
+            stateFor(activeSessionId).appendEntry(
+                AgentEntry.Notice(shown, error = false, at = System.currentTimeMillis())
+            )
+            activeSessionId?.let { repo.addMessage(it, "assistant", "ℹ $shown") }
+        }
+    }
+
+    /**
      * Chooses what every turn from now on may do. Persisted like the surface,
      * because it is a standing choice about how the agent works rather than a
      * per-turn switch — and, like the surface, the same in every profile.
@@ -1621,6 +1720,12 @@ class BrowserAgentController(
                 tuning = localAiTuning.takeIf { provider.protocol == AgentProviderEntity.PROTOCOL_OLLAMA },
                 appContext = appContext,
                 retry = retry,
+                // opencode-only extras, both app-wide settings: the agent the
+                // server session runs as, and the server session this
+                // provider's turns are set to CONTINUE (null = fresh session
+                // as always). Every other protocol ignores the pair.
+                opencodeAgent = settings.opencodeAgent.ifBlank { null },
+                opencodeResumeSession = settings.opencodeResumeSessions[provider.id.toString()],
                 // The pause is the user's number and can be up to a minute, so
                 // it has to be visible: a silent retry that long reads as the
                 // app hanging, and the user's answer to a hang is to kill it.
@@ -2084,6 +2189,37 @@ class BrowserAgentController(
                     }
                     is AgentEvent.Notice -> {
                         st.appendEntry(AgentEntry.Notice(event.text, error = false, at = System.currentTimeMillis()))
+                    }
+                    is AgentEvent.PermissionAsked -> {
+                        // The SERVER's agent asks the person for permission —
+                        // opencode's permission.asked: a shell command it
+                        // wants to run, a path it wants to touch. The app's
+                        // own approval prompt carries the question, and the
+                        // answers map onto the server's decision vocabulary:
+                        // Allow → once, Always-allow → always, Deny →
+                        // reject. The reply rides the asking turn's own
+                        // gateway lambda, so nothing has to be re-resolved
+                        // after the fact. "Always" is NOT destructive here:
+                        // it saves the proposed patterns on the SERVER, and
+                        // un-approving them happens there too.
+                        stream.flush()
+                        st.streamingIndex = st.finalizeStreaming(st.streamingIndex ?: -1)
+                        st.approval = AgentApproval(
+                            name = "opencode-permission",
+                            label = event.title,
+                            at = System.currentTimeMillis(),
+                            respond = { answer ->
+                                val decision = when (answer) {
+                                    ApprovalAnswer.AlwaysAllow -> "always"
+                                    ApprovalAnswer.Deny -> "reject"
+                                    else -> "once"
+                                }
+                                scope.launch {
+                                    runCatching { event.reply(decision) }
+                                        .onFailure { setStatus("Permission reply failed: ${it.message}") }
+                                }
+                            }
+                        )
                     }
                 }
             }

@@ -50,6 +50,14 @@ object AgentGateways {
         toolMode: ToolMode = ToolMode.DEFAULT,
         retry: RetryPolicy? = null,
         /**
+         * opencode-only: the agent the server session runs as (build / plan /
+         * general) and a server-side session id to CONTINUE instead of
+         * creating a new one. Both come from [AgentSettings] and reach only
+         * the OPENCODE gateway — every other protocol ignores them.
+         */
+        opencodeAgent: String? = null,
+        opencodeResumeSession: String? = null,
+        /**
          * Called before each retry, with the failed attempt number and the
          * reason. The pause between attempts defaults to six seconds, so
          * without this a retry is indistinguishable from a freeze — the turn
@@ -59,7 +67,13 @@ object AgentGateways {
     ): AgentGateway {
         val gateway = withToolMode(
             gateway = when (protocol) {
-                AgentProviderEntity.PROTOCOL_OPENCODE -> OpenCodeAgentGateway(callFactory, baseUrl, apiKey)
+                AgentProviderEntity.PROTOCOL_OPENCODE -> OpenCodeAgentGateway(
+                    callFactory,
+                    baseUrl,
+                    apiKey,
+                    agent = opencodeAgent,
+                    resumeSessionId = opencodeResumeSession
+                )
                 AgentProviderEntity.PROTOCOL_OLLAMA -> OllamaAgentGateway(callFactory, baseUrl, apiKey, tuning)
                 AgentProviderEntity.PROTOCOL_LOCAL -> localGateway(appContext)
                 AgentProviderEntity.PROTOCOL_ANTHROPIC -> AnthropicAgentGateway(callFactory, baseUrl, apiKey)
@@ -86,6 +100,8 @@ object AgentGateways {
         tuning: LocalAiTuning? = null,
         appContext: android.content.Context? = null,
         retry: RetryPolicy? = null,
+        opencodeAgent: String? = null,
+        opencodeResumeSession: String? = null,
         onRetry: (attempt: Int, reason: String) -> Unit = { _, _ -> }
     ): AgentGateway = forProvider(
         callFactory = callFactory,
@@ -96,6 +112,8 @@ object AgentGateways {
         appContext = appContext,
         toolMode = ToolMode.fromStored(provider.toolMode),
         retry = retry,
+        opencodeAgent = opencodeAgent,
+        opencodeResumeSession = opencodeResumeSession,
         onRetry = onRetry
     )
 

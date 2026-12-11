@@ -25,8 +25,10 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -79,6 +81,22 @@ class OpenCodeAgentGateway(
     client: OkHttpClient,
     baseUrl: String,
     private val apiKey: String,
+    /**
+     * The opencode AGENT the session runs as — opencode's built-ins are
+     * `build` (full edit/run agent), `plan` (read-only planning) and
+     * `general` (subagent-style research). Sent on session creation and
+     * switched onto a resumed one; null keeps whatever the server defaults to.
+     */
+    private val agent: String? = null,
+    /**
+     * A SERVER-side session id to continue instead of creating a new one —
+     * the sessions list ([listSessions]) hands these out. On the first turn
+     * the gateway adopts the id, never sends the tool-protocol intro (the
+     * server session already carries its own context) and posts ONLY the
+     * newest conversation message, so a resumed session receives the user's
+     * next words rather than a replay of a history it already holds.
+     */
+    private val resumeSessionId: String? = null,
     pollIntervalMs: Long = POLL_INTERVAL_MS,
     pollTotalMs: Long = POLL_TOTAL_MS
 ) : AgentGateway {
@@ -108,6 +126,19 @@ class OpenCodeAgentGateway(
     private var introSent = false
     private val consumedIds = mutableSetOf<String>()
 
+    /**
+     * A permission the server asked and nobody has answered yet. While it
+     * stands the SSE follow-outlives its deadline — the server will not run
+     * the step until it is answered, so a person reading a shell command on
+     * their phone must not be raced by a four-minute stream timeout. Cleared
+     * by `permission.replied` (and by answering).
+     */
+    @Volatile
+    private var permissionPending = false
+
+    /** Set once [resumeSessionId] has been adopted by [chat]. */
+    private var resumeAdopted = false
+
     // null = not probed yet; true = v2 API; false = v1 fallback.
     private var serverV2: Boolean? = null
     private var lastModel: String? = null
@@ -128,8 +159,25 @@ class OpenCodeAgentGateway(
             consumedIds.clear()
         }
 
+        // A resumed server session is adopted once, on the first call: the id
+        // becomes the session, the intro is skipped (the server side already
+        // runs its own agent with its own system prompt) and the send offset
+        // parks at "everything except the newest message" — the newest is the
+        // only text the server session has never seen. Every later call in
+        // this turn flows through the ordinary delta machinery from there.
+        if (resumeSessionId != null && !resumeAdopted) {
+            resumeAdopted = true
+            sessionId = resumeSessionId
+            // v2-ness is unknown for an adopted id; the prompt route's 404
+            // handler below downgrades to v1 exactly as a fresh probe would.
+            serverV2 = null
+            introSent = true
+            sentCount = (messages.size - 1).coerceAtLeast(0)
+        }
+
         val sid = ensureSession()
         maybeSwitchModel(sid, request.model)
+        if (resumeAdopted && agent != null) maybeSwitchAgent(sid)
         val delta = messages.drop(sentCount)
         val outgoing = buildOutgoing(delta, request.tools)
 
@@ -259,7 +307,10 @@ class OpenCodeAgentGateway(
             if (!response.isSuccessful) return false
             val source = response.body?.byteStream()?.buffered() ?: return false
             val deadline = System.currentTimeMillis() + pollTotal
-            while (System.currentTimeMillis() < deadline) {
+            // A pending permission holds the stream open past the deadline:
+            // the server parks the run until it is answered, so the only way
+            // the turn can move is the answer the person is typing right now.
+            while (System.currentTimeMillis() < deadline || permissionPending) {
                 if (!currentCoroutineContext().isActive) throw CancellationException("opencode event stream cancelled")
                 val line = runCatching { source.readLn() }.getOrNull() ?: break // EOF
                 if (!line.startsWith("data:")) continue // heartbeats/comments/blanks
@@ -305,6 +356,32 @@ class OpenCodeAgentGateway(
                 val delta = (data["delta"] as? JsonPrimitive)?.contentOrNull ?: return false
                 if (delta.isNotEmpty()) events(StreamEvent.Thinking(delta))
             }
+            "permission.asked" -> {
+                // The server-side agent wants an approval. Everything the
+                // request carries is surfaced verbatim — the action word and
+                // the resources are what a person needs to judge a shell
+                // command — and the reply lambda closes over THIS gateway's
+                // session and request id, so the answer is one call.
+                val id = (data["id"] as? JsonPrimitive)?.contentOrNull ?: return false
+                val action = (data["action"] as? JsonPrimitive)?.contentOrNull ?: "permission"
+                val message = (data["message"] as? JsonPrimitive)?.contentOrNull
+                val resources = (data["resources"] as? JsonArray)
+                    ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                permissionPending = true
+                events(
+                    StreamEvent.Permission(
+                        requestId = id,
+                        action = action,
+                        title = message ?: if (resources.isEmpty()) action else "$action: ${resources.first()}",
+                        detail = resources.joinToString("\n").ifBlank { message ?: action },
+                        reply = { decision ->
+                            respondPermission(sid, id, decision)
+                            permissionPending = false
+                        }
+                    )
+                )
+            }
+            "permission.replied" -> permissionPending = false
             "session.execution.succeeded", "session.execution.failed",
             "session.execution.interrupted", "session.idle" -> return true
         }
@@ -487,7 +564,16 @@ class OpenCodeAgentGateway(
         // session id or throws the real error right here.
         val post = Request.Builder()
             .url("$base/api/session")
-            .post(jsonBody("""{"title":"Room Browser Agent"}"""))
+            .post(
+                jsonBody(
+                    buildJsonObject {
+                        put("title", "Room Browser Agent")
+                        // The session's agent is set at creation; a resumed
+                        // session is switched by [maybeSwitchAgent] instead.
+                        agent?.let { put("agent", it) }
+                    }.toString()
+                )
+            )
             .header("Accept", "application/json")
             .header("User-Agent", AgentClientIdentity.userAgent(base))
         authHeader()?.let { post.header("Authorization", it) }
@@ -611,6 +697,83 @@ class OpenCodeAgentGateway(
         runCatching { response.close() }
     }
 
+    /**
+     * Best-effort agent switch on a RESUMED session (v2 only): a session
+     * created fresh already carries [agent] in its create body, so only an
+     * adopted one needs the switch. Ignored on failure — the turn proceeds
+     * with whatever agent the server session was running.
+     */
+    private suspend fun maybeSwitchAgent(sid: String) {
+        if (serverV2 == false || agent.isNullOrBlank()) return
+        runCatching {
+            val post = Request.Builder()
+                .url("$base/api/session/$sid/agent")
+                .post(jsonBody(buildJsonObject { put("agent", agent) }.toString()))
+                .header("Accept", "application/json")
+                .header("User-Agent", AgentClientIdentity.userAgent(base))
+            authHeader()?.let { post.header("Authorization", it) }
+            val response = execute(post.build())
+            runCatching { response.close() }
+        }
+    }
+
+    // ------------------------------------------------------------ permissions
+
+    /**
+     * Answers a server-side permission request — the phone's half of
+     * opencode's `permission.asked` round-trip. [decision] is the server's
+     * vocabulary: `"once"` (this ask), `"always"` (save the proposed patterns)
+     * or `"reject"` (this one and every other pending ask in the session).
+     * Returns whether the server accepted the reply; a v1 server has no
+     * permission round-trip, so there the answer is always false.
+     */
+    suspend fun respondPermission(
+        sessionId: String,
+        requestId: String,
+        decision: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (serverV2 == false) return@withContext false
+        runCatching {
+            val post = Request.Builder()
+                .url("$base/api/session/$sessionId/permission/$requestId/reply")
+                .post(jsonBody(buildJsonObject { put("decision", decision) }.toString()))
+                .header("Accept", "application/json")
+                .header("User-Agent", AgentClientIdentity.userAgent(base))
+            authHeader()?.let { post.header("Authorization", it) }
+            val response = execute(post.build())
+            try {
+                response.isSuccessful
+            } finally {
+                runCatching { response.close() }
+            }
+        }.getOrDefault(false)
+    }
+
+    // --------------------------------------------------------------- sessions
+
+    /**
+     * The server's own sessions, newest first — the list the "continue a
+     * server session" picker is built from. v2 reads `GET /api/session`
+     * (`{data:[Session.Info]}`); a v1 server's `GET /session` returns a bare
+     * array, and the parser accepts both spellings.
+     */
+    suspend fun listSessions(limit: Int = 30): List<OpServerSession> = withContext(Dispatchers.IO) {
+        val url = if (serverV2 == false) "$base/session" else "$base/api/session?order=desc&limit=$limit"
+        val builder = Request.Builder()
+            .url(url)
+            .get()
+            .header("Accept", "application/json")
+            .header("User-Agent", AgentClientIdentity.userAgent(base))
+        authHeader()?.let { builder.header("Authorization", it) }
+        val response = execute(builder.build())
+        try {
+            if (!response.isSuccessful) throw AgentHttpException(response.code, errorBody(response))
+            parseOpenCodeSessions(response.body?.string() ?: "")
+        } finally {
+            runCatching { response.close() }
+        }
+    }
+
     // ---------------------------------------------------------------- models
 
     override suspend fun listModels(): List<String> {
@@ -725,5 +888,54 @@ class OpenCodeAgentGateway(
     companion object {
         const val POLL_INTERVAL_MS = 1500L
         const val POLL_TOTAL_MS = 240_000L
+    }
+}
+
+/**
+ * One server-side opencode session, as [OpenCodeAgentGateway.listSessions]
+ * hands it to the "continue a server session" picker. [title]/[agent]/[model]
+ * are whatever the server recorded (any may be missing); [updatedAt] is the
+ * session's last activity in epoch millis, or null when the server said none.
+ */
+data class OpServerSession(
+    val id: String,
+    val title: String?,
+    val updatedAt: Long?,
+    val agent: String?,
+    val model: String?
+)
+
+/**
+ * Parses a session listing that may arrive in either spelling: v2's
+ * `{"data":[Session.Info], "cursor":…}` envelope or v1's bare array. Unknown
+ * shapes read as an empty list — a picker that shows nothing is honest, a
+ * picker that crashes is not.
+ */
+internal fun parseOpenCodeSessions(text: String): List<OpServerSession> {
+    val root = runCatching { AgentJson.parseToJsonElement(text.trim()) }.getOrNull() ?: return emptyList()
+    // v2 wraps in {"data":[…]}; v1 answers a bare array. Anything else — an
+    // error object, a primitive, prose — reads as "no sessions".
+    val items = when (root) {
+        is JsonArray -> root
+        is JsonObject -> root["data"] as? JsonArray
+        else -> null
+    } ?: return emptyList()
+    return items.mapNotNull { el ->
+        val obj = el as? JsonObject ?: return@mapNotNull null
+        val id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+        val time = obj["time"] as? JsonObject
+        OpServerSession(
+            id = id,
+            title = (obj["title"] as? JsonPrimitive)?.contentOrNull,
+            updatedAt = (time?.get("updated") as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+                ?: (time?.get("created") as? JsonPrimitive)?.contentOrNull?.toLongOrNull(),
+            agent = (obj["agent"] as? JsonPrimitive)?.contentOrNull,
+            model = (obj["model"] as? JsonObject)?.let { m ->
+                (m["id"] as? JsonPrimitive)?.contentOrNull
+                    ?.let { id ->
+                        (m["providerID"] as? JsonPrimitive)?.contentOrNull?.let { p -> "$p/$id" } ?: id
+                    }
+            }
+        )
     }
 }

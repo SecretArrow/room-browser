@@ -270,4 +270,164 @@ class OpenCodeAgentGatewayTest {
         }
         assertThat(thrown.message).contains("did not produce an assistant reply")
     }
+
+    @Test
+    fun `v2 create body carries the configured agent`() = runTest {
+        val planned = OpenCodeAgentGateway(
+            client = OkHttpClient(),
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            apiKey = "test-key",
+            agent = "plan",
+            pollIntervalMs = 25,
+            pollTotalMs = 5000
+        )
+        // model has no "/" → no per-session model switch between create and prompt.
+        server.enqueue(MockResponse().setBody("""{"data":{"id":"s9"}}"""))
+        server.enqueue(MockResponse().setBody("""{"data":{"type":"user"}}"""))
+        val sse = "data: {\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"s9\"}}\n\n"
+        server.enqueue(MockResponse().setBody(sse).setHeader("Content-Type", "text/event-stream"))
+        server.enqueue(MockResponse().setBody(
+            """{"data":[{"type":"assistant","id":"a9","content":[{"type":"text","text":"planned"}]}]}"""
+        ))
+
+        val reply = planned.chat(
+            ChatRequest(model = "dev", messages = mutableListOf(ChatMessage(role = "user", content = "go"))),
+            events = {}
+        )
+        assertThat(reply.content).isEqualTo("planned")
+
+        val create = server.takeRequest()
+        assertThat(create.path).isEqualTo("/api/session")
+        assertThat(create.body.readUtf8()).contains("\"agent\":\"plan\"")
+    }
+
+    @Test
+    fun `resumed server session adopts the id skips the intro and switches agent`() = runTest {
+        val resumed = OpenCodeAgentGateway(
+            client = OkHttpClient(),
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            apiKey = "test-key",
+            agent = "plan",
+            resumeSessionId = "ses_old",
+            pollIntervalMs = 25,
+            pollTotalMs = 5000
+        )
+        // Adoption posts the agent switch FIRST (no session create), then the
+        // v2 prompt, then the SSE follow, then the transcript settle.
+        server.enqueue(MockResponse().setBody("{}")) // POST /api/session/ses_old/agent
+        server.enqueue(MockResponse().setBody("""{"data":{"type":"user"}}""")) // prompt
+        val sse = "data: {\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"ses_old\"}}\n\n"
+        server.enqueue(MockResponse().setBody(sse).setHeader("Content-Type", "text/event-stream"))
+        server.enqueue(MockResponse().setBody(
+            """{"data":[{"type":"assistant","id":"a_old","content":[{"type":"text","text":"resumed answer"}]}]}"""
+        ))
+
+        val reply = resumed.chat(
+            ChatRequest(
+                model = "dev",
+                messages = mutableListOf(
+                    ChatMessage(role = "system", content = "You are helpful."),
+                    ChatMessage(role = "user", content = "old request text"),
+                    ChatMessage(role = "assistant", content = "old answer"),
+                    ChatMessage(role = "user", content = "continue please")
+                )
+            ),
+            events = {}
+        )
+        assertThat(reply.content).isEqualTo("resumed answer")
+
+        val switch = server.takeRequest()
+        assertThat(switch.path).isEqualTo("/api/session/ses_old/agent")
+        assertThat(switch.body.readUtf8()).contains("\"agent\":\"plan\"")
+        val prompt = server.takeRequest()
+        assertThat(prompt.path).isEqualTo("/api/session/ses_old/prompt")
+        val body = prompt.body.readUtf8()
+        // No replay: the server session already holds its own context, so the
+        // intro and every older message stay home — only the newest text goes.
+        assertThat(body).doesNotContain("TEXT-BASED tool-call protocol")
+        assertThat(body).doesNotContain("old request text")
+        assertThat(body).contains("continue please")
+        assertThat(server.takeRequest().path).isEqualTo("/api/event")
+        assertThat(server.takeRequest().path).isEqualTo("/api/session/ses_old/message")
+    }
+
+    @Test
+    fun `permission asked is surfaced and answered on the reply endpoint`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"data":{"id":"s3"}}"""))
+        server.enqueue(MockResponse().setBody("""{"data":{"type":"user"}}"""))
+        val sse = "data: {\"type\":\"permission.asked\",\"data\":{\"id\":\"per_1\",\"sessionID\":\"s3\",\"action\":\"shell\",\"resources\":[\"git push origin main\"],\"message\":\"Allow shell command?\"}}\n\n" +
+            "data: {\"type\":\"permission.replied\",\"data\":{\"sessionID\":\"s3\"}}\n\n" +
+            "data: {\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"s3\"}}\n\n"
+        server.enqueue(MockResponse().setBody(sse).setHeader("Content-Type", "text/event-stream"))
+        server.enqueue(MockResponse().setResponseCode(204)) // the reply POST
+        server.enqueue(MockResponse().setBody(
+            """{"data":[{"type":"assistant","id":"a3","content":[{"type":"text","text":"approved"}]}]}"""
+        ))
+
+        var asked: StreamEvent.Permission? = null
+        val reply = gateway.chat(
+            ChatRequest(model = "dev", messages = mutableListOf(ChatMessage(role = "user", content = "push it"))),
+            events = { event ->
+                if (event is StreamEvent.Permission) {
+                    asked = event
+                    event.reply("once")
+                }
+            }
+        )
+        assertThat(reply.content).isEqualTo("approved")
+
+        val permission = asked!!
+        assertThat(permission.requestId).isEqualTo("per_1")
+        assertThat(permission.action).isEqualTo("shell")
+        assertThat(permission.title).isEqualTo("Allow shell command?")
+        assertThat(permission.detail).isEqualTo("git push origin main")
+
+        assertThat(server.takeRequest().path).isEqualTo("/api/session")
+        assertThat(server.takeRequest().path).isEqualTo("/api/session/s3/prompt")
+        assertThat(server.takeRequest().path).isEqualTo("/api/event")
+        val answer = server.takeRequest()
+        assertThat(answer.path).isEqualTo("/api/session/s3/permission/per_1/reply")
+        assertThat(answer.body.readUtf8()).isEqualTo("""{"decision":"once"}""")
+        assertThat(server.takeRequest().path).isEqualTo("/api/session/s3/message")
+    }
+
+    @Test
+    fun `listSessions reads the v2 envelope with auth`() = runTest {
+        server.enqueue(MockResponse().setBody(
+            """{"data":[
+                {"id":"ses_1","title":"Fix login","agent":"build",
+                 "model":{"id":"gpt-5","providerID":"openai"},
+                 "time":{"created":1700000000000,"updated":1700000500000}},
+                {"id":"ses_2","title":"Plan refactor","time":{"updated":1700000600000}}
+            ],"cursor":{"next":"opaque"}}"""
+        ))
+        val sessions = gateway.listSessions(limit = 5)
+        assertThat(sessions).hasSize(2)
+        assertThat(sessions[0].id).isEqualTo("ses_1")
+        assertThat(sessions[0].title).isEqualTo("Fix login")
+        assertThat(sessions[0].agent).isEqualTo("build")
+        assertThat(sessions[0].model).isEqualTo("openai/gpt-5")
+        assertThat(sessions[0].updatedAt).isEqualTo(1700000500000)
+        assertThat(sessions[1].id).isEqualTo("ses_2")
+        assertThat(sessions[1].agent).isNull()
+        assertThat(sessions[1].model).isNull()
+        val request = server.takeRequest()
+        assertThat(request.path).isEqualTo("/api/session?order=desc&limit=5")
+        assertThat(request.getHeader("Authorization")).isEqualTo(
+            "Basic " + java.util.Base64.getEncoder().encodeToString("opencode:test-key".toByteArray())
+        )
+    }
+
+    @Test
+    fun `session parser accepts the bare v1 array and refuses junk`() {
+        val v1 = parseOpenCodeSessions(
+            """[{"id":"ses_v1","title":"old server"},{"id":"ses_v1b"}]"""
+        )
+        assertThat(v1).hasSize(2)
+        assertThat(v1[0].id).isEqualTo("ses_v1")
+        assertThat(v1[0].title).isEqualTo("old server")
+        assertThat(v1[1].title).isNull()
+        assertThat(parseOpenCodeSessions("not json at all")).isEmpty()
+        assertThat(parseOpenCodeSessions("""{"unexpected":"shape"}""")).isEmpty()
+    }
 }

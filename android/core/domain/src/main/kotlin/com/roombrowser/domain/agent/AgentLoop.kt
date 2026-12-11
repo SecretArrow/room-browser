@@ -20,6 +20,26 @@ sealed interface StreamEvent {
      * the last one and attaches it to [AgentEvent.FinalAnswer].
      */
     data class Usage(val promptTokens: Int?, val completionTokens: Int?) : StreamEvent
+
+    /**
+     * A server-side permission request (opencode's `permission.asked`): the
+     * remote agent wants to do something its ruleset marks `ask` — run a
+     * shell command, edit outside its sandbox, fetch a URL — and the person
+     * holding the phone is the one who answers.
+     *
+     * [reply] is transport-owned: the gateway closed over its own session and
+     * request id, so answering is one suspend call with the server's decision
+     * word — `"once"`, `"always"` or `"reject"`. Every other transport simply
+     * never emits this event; a client that has never seen it still streams
+     * the text around it unchanged.
+     */
+    data class Permission(
+        val requestId: String,
+        val action: String,
+        val title: String,
+        val detail: String,
+        val reply: suspend (decision: String) -> Unit
+    ) : StreamEvent
 }
 
 /**
@@ -132,6 +152,20 @@ sealed interface AgentEvent {
     data class FinalAnswer(val text: String, val usage: TurnUsage? = null) : AgentEvent
     data class AgentError(val message: String, val fatal: Boolean) : AgentEvent
     data class Notice(val text: String) : AgentEvent
+
+    /**
+     * The server asked the person for permission (see [StreamEvent.Permission]).
+     * [reply] is the same transport-owned answer the gateway handed up; the
+     * UI's job is only to map its own Allow/Always/Deny vocabulary onto the
+     * server's `"once"` / `"always"` / `"reject"`.
+     */
+    data class PermissionAsked(
+        val requestId: String,
+        val action: String,
+        val title: String,
+        val detail: String,
+        val reply: suspend (decision: String) -> Unit
+    ) : AgentEvent
 }
 
 /**
@@ -237,6 +271,9 @@ class AgentLoop(
                         // kept: the provider's own accounting is the truth
                         // this pipeline has, and later steps overwrite it.
                         is StreamEvent.Usage -> turnUsage = TurnUsage(ev.promptTokens, ev.completionTokens)
+                        is StreamEvent.Permission -> listener(
+                            AgentEvent.PermissionAsked(ev.requestId, ev.action, ev.title, ev.detail, ev.reply)
+                        )
                     }
                 }
                 history.add(assistant)

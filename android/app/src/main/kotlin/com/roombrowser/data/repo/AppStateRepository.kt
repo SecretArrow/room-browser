@@ -227,6 +227,23 @@ data class AgentSettings(
      */
     val yolo: Boolean = false,
     /**
+     * The opencode AGENT the server session runs as — one of opencode's
+     * built-ins `build` (full edit/run agent), `plan` (read-only planning) or
+     * `general` (research subagent). Chat-app-wide, not per chat: it is sent
+     * on every `POST /api/session` this app makes and switched onto a resumed
+     * server session. Blank reads as "build" (opencode's own default).
+     */
+    val opencodeAgent: String = "build",
+    /**
+     * The server-side opencode session each provider is set to CONTINUE, as
+     * `providerId → sessionId`. Picked from the server's session list in the
+     * chat header; absent (or removed by "New server session") means the next
+     * turn creates a fresh server session as before. A resumed session
+     * receives ONLY the newest message of a turn — the server already holds
+     * everything earlier.
+     */
+    val opencodeResumeSessions: Map<String, String> = emptyMap(),
+    /**
      * Send a provider request again when it fails.
      *
      * Off by default: a retry spends the user's quota at a third party, so

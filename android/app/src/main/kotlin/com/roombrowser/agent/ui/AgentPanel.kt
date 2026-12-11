@@ -612,6 +612,13 @@ private fun AgentPanelHeader(
                         .padding(vertical = 6.dp)
                 )
             }
+            // opencode parity row: which SERVER agent the session runs as and
+            // which server-side session the next turn CONTINUES. Shown only
+            // when the provider actually speaks the opencode protocol — the
+            // words mean nothing on an OpenAI-compatible endpoint.
+            if (provider?.protocol == AgentProviderEntity.PROTOCOL_OPENCODE) {
+                OpenCodeSessionControls(agent)
+            }
             // While a turn runs the panel stays with it, even if the user
             // walks off to another tab — otherwise the running work would
             // vanish from the screen it was started on. Says so, because a
@@ -747,6 +754,159 @@ private fun ChatModePicker(agent: BrowserAgentController) {
             }
         }
     }
+}
+
+/**
+ * The two opencode-only header controls (visible only for an OPENCODE
+ * provider): the SERVER agent the session runs as — build (the full edit/run
+ * agent), plan (read-only planning), general (research) — and the server-side
+ * sessions the next turn may CONTINUE instead of starting a fresh one. Both
+ * persist app-wide, so the next turn's gateway reads whatever is shown here.
+ */
+@Composable
+private fun OpenCodeSessionControls(agent: BrowserAgentController) {
+    var agentMenuOpen by remember { mutableStateOf(false) }
+    var sessionsOpen by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val ocAgent = agent.settings.opencodeAgent.ifBlank { "build" }
+        Box {
+            FilterChip(
+                // Always "on" like the mode chip: it names the agent in force.
+                selected = true,
+                onClick = { agentMenuOpen = true },
+                label = { Text("Agent: $ocAgent") },
+                trailingIcon = {
+                    Icon(
+                        Icons.Filled.ArrowDropDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                modifier = Modifier.semantics { contentDescription = "opencode_agent" }
+            )
+            DropdownMenu(expanded = agentMenuOpen, onDismissRequest = { agentMenuOpen = false }) {
+                listOf("build", "plan", "general").forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option) },
+                        leadingIcon = {
+                            if (option == ocAgent) {
+                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            } else {
+                                Spacer(Modifier.size(18.dp))
+                            }
+                        },
+                        onClick = {
+                            agentMenuOpen = false
+                            agent.setOpenCodeAgent(option)
+                        }
+                    )
+                }
+            }
+        }
+        Text(
+            "Server sessions",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            modifier = Modifier
+                .clickable {
+                    sessionsOpen = true
+                    agent.loadServerSessions()
+                }
+                .semantics { contentDescription = "opencode_sessions" }
+                .padding(start = 12.dp, vertical = 6.dp)
+        )
+    }
+    if (sessionsOpen) {
+        ServerSessionsDialog(agent = agent, onDismiss = { sessionsOpen = false })
+    }
+}
+
+/**
+ * The server's own sessions, one tappable row each: picking one points the
+ * active provider's next turns at that server session to CONTINUE — the turn
+ * resumes the id and sends only the newest message. "Start fresh next turn"
+ * is the way back to the app's default one-session-per-turn behaviour.
+ */
+@Composable
+private fun ServerSessionsDialog(agent: BrowserAgentController, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Server sessions") },
+        text = {
+            val sessions = agent.serverSessions
+            when {
+                sessions == null && agent.serverSessionsLoading -> {
+                    Text("Loading…", style = MaterialTheme.typography.bodyMedium)
+                }
+                sessions == null -> {
+                    Text(
+                        "Could not load the server's sessions. Check the URL and password, then try again.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                sessions.isEmpty() -> {
+                    Text(
+                        "The server has no sessions yet — send one message and it will list here.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                else -> {
+                    Column {
+                        sessions.forEach { session ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onDismiss()
+                                        agent.resumeServerSession(session)
+                                    }
+                                    .padding(vertical = 6.dp)
+                            ) {
+                                Text(
+                                    session.title ?: session.id,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val whenLine = session.updatedAt?.let {
+                                    java.text.DateFormat.getDateTimeInstance(
+                                        java.text.DateFormat.SHORT,
+                                        java.text.DateFormat.SHORT
+                                    ).format(java.util.Date(it))
+                                }
+                                val meta = listOfNotNull(session.agent, session.model, whenLine)
+                                    .joinToString(" · ")
+                                if (meta.isNotEmpty()) {
+                                    Text(
+                                        meta,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        TextButton(onClick = {
+                            onDismiss()
+                            agent.resumeServerSession(null)
+                        }) {
+                            Text("Start fresh next turn")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                agent.dismissServerSessions()
+            }) {
+                Text("Close")
+            }
+        }
+    )
 }
 
 // ------------------------------------------------------------------- conversation
