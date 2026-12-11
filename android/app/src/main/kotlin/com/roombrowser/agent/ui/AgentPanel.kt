@@ -814,7 +814,7 @@ private fun OpenCodeSessionControls(agent: BrowserAgentController) {
                     agent.loadServerSessions()
                 }
                 .semantics { contentDescription = "opencode_sessions" }
-                .padding(start = 12.dp, vertical = 6.dp)
+                .padding(start = 12.dp, top = 6.dp, bottom = 6.dp)
         )
     }
     if (sessionsOpen) {
