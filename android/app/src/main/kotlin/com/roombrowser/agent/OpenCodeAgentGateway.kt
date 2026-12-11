@@ -107,9 +107,9 @@ class OpenCodeAgentGateway(
     private var sentCount = 0
     private var introSent = false
     private val consumedIds = mutableSetOf<String>()
+
     // null = not probed yet; true = v2 API; false = v1 fallback.
     private var serverV2: Boolean? = null
-
     private var lastModel: String? = null
 
     // ------------------------------------------------------------------ chat
