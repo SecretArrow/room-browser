@@ -248,6 +248,104 @@ Layar probe identitas kini menilai request yang benar-benar dikirim engine (dise
 - fix(macro): the editor survives the pick handoff in its own task and the browser returns it via a one-shot return intent
 - style(macro): the deprecation suppression gets its own line
 
+## v1.0.214 — 12 November 2026
+
+- docs(changelog): regenerate through v1.0.213 [skip ci]
+- test(assistant): poll the sheet state after the Ask-this-page click — the crossfade can outlast a single verify under full-suite load
+
+## v1.0.215 — 14 November 2026
+
+- feat(ui): horizontal circle row (Back/Forward/Reload/Share) atop Page Actions; bottom bar repurposed to Switch profile + Reload (Back/Forward/reload-omnibox retired); modernized chrome
+- style(ui): drop the now-unused Refresh import from BrowserContent
+- test(e2e): the navigation test waits for the Page Actions sheet to clear, and the reload step tolerates the in-flight 'Stop loading' desc
+- fix(ui): reload owns the bottom-bar slot unconditionally (agent reaches via Page Actions sheet when the pill is off); test 8b drives the sheet path
+
+## v1.0.216 — 14 November 2026
+
+- feat(ui): the agent regains a permanent bottom-bar seat between Reload and Tabs — the pill setting governs only the pill, never the seat
+
+## v1.0.217 — 14 November 2026
+
+- style(ui): the Page Actions circle row drops its text labels — they clipped on narrow screens; icon-only 48dp chips, name kept in the semantics desc
+
+## v1.0.218 — 28 November 2026
+
+- feat(ui): long-press a link opens Chrome-style context sheet — open new/background/private tab, copy link or anchor text, share, download; engine hit-test → onLinkLongPressed → linkMenu
+- fix(engine): the hit test's kind reads hit.type (the platform getter), not hit.result — the SDK has no such property
+- fix(ui): the VisibilityOff import got glued onto the Tab line — restore the newline between them
+- style(ui): restore the newline ktlint wants after SheetSectionLabel's opening brace
+- feat(ui): Arc-style downloads mini pill — while a transfer runs, a floating pill rides the page's bottom-start corner (file name + percent, or 'N downloads'); tap jumps to Downloads; auto-hides when idle
+
+## v1.0.219 — 28 November 2026
+
+- feat(ui): the find bar answers '3/17' — WebView's FindListener reaches the bar through the engine listener; zero-match marks the field as error. Bookmarks and History gain case-insensitive title+url search with a clearable field and a 'No matches' empty state
+- fix(engine): setFindListener carries a third isDoneCounting flag — gate the report on it so the bar never sees a partial count
+- fix(browser): route onFindResult through RoomSessionListener.Callbacks — sessionCallbacks implements the app-level Callbacks interface, not EngineSessionListener, so the override compiled against nothing
+
+## v1.0.220 — 28 November 2026
+
+- feat(omnibox): live suggestions from the user's own past — bookmarks and history matching the typed query surface in a dropdown over the page; tap loads it and clears the field
+
+## v1.0.221 — 29 November 2026
+
+- feat(browser): read aloud — the page's text through the device TTS engine; sentence-bounded chunks make pause/resume deterministic, a '3/17'-style bar reports progress, and Page Actions gains the 'Read aloud' entry
+- style(ui): Pause sorts before Person — ktlint's lexicographic import order
+- style(ui): ktlint's ASCII order puts Password before Pause — swap them back
+
+## v1.0.222 — 29 November 2026
+
+- fix(browser): per-site desktop mode actually served — the toggle raced a stale snapshot (the just-flipped answer was re-applied OFF over the engine), never reloaded the page under the new identity, and the stored answer was ignored at engine birth; all four seams fixed, sheet label reads the stored answer, E2E walks the real toggle
+- test(desktop): count requests per path — the UA map keeps only the last value, so 'count>1' on a map with one key never fired and the toggle test timed out against a pass that had actually landed
+
+## v1.0.223 — 29 November 2026
+
+- fix(browser): the tap-hold link menu served the wrong document — background open was a second foreground hijack, a linked picture opened the IMAGE instead of its anchor (hit-test extra is the src; the link resolves via requestFocusNodeHref), and 'copy anchor text' copied the URL wearing a label; image slot rides the facade, routing unit-tested, menu walked end-to-end on the emulator
+- lint: drop the Link icon import the anchor-text row left behind
+
+## v1.0.224 — 5 Desember 2026
+
+- feat(ui): GNOME.org design language — Inter typography (variable font, 800-weight display), Adwaita default theme (GNOME blue #3584E4 + warm off-whites, both palettes), press-scale interaction vocabulary (scale 0.96 + slickease-style overshoot spring, no ripple) on sheet actions, tiles, stat tiles and recent rows, homepage hero at display weight with the site's triangle motif at 10.8% accent opacity, roomier bordered EmptyState; E2E: the Create-Profile scroll helper used a hardcoded y=700 swipe start, below the 320x640 CI emulator's screen — the swipe never moved, CTA below fold unreachable, three red full-suite runs (LinkContextMenu/Macro/PageAssistant share the signature); now viewport-relative
+- a11y(device): every tap target reaches the 48dp minimum — color swatches and profile icon chips keep their visual size but grow the tap area via material3's minimumInteractiveComponentSize, omnibox suggestion rows and the downloads pill get heightIn(min = 48.dp); ktlint: the GNOME UI commit's imports (Path/SolidColor, pressScale, collectIsPressedAsState, R) violated the ASCII ordering rule in four files — ktlintFormat re-sorted them, the check that blocked release is green again
+
+## v1.0.225 — 6 Desember 2026
+
+- a11y(device): second 48dp tap-target sweep — the secondary screens stop undersizing themselves. The lesson of the first pass generalized here: material3's minimumInteractiveComponentSize only expands a node whose outer chain allows it, so chaining it AFTER an exact .size(40.dp) is a silent no-op — the three MainScreen profile-color swatches and the ThemeStudio color-picker swatches are reordered to mirror IconButton (min-size outermost, the 40dp visual inside, clickable wrapping the visuals inherits the expanded layer); the ThemeStudio custom-theme menu IconButton was capped by its own .size(40.dp) and a near miss landed on the card's OTHER action, so it is now a standalone 48dp circle; BrowserSettingsUi's RadioRow AND PresetRow (the latter the audit found beyond my list) measured ~36dp and stretch to 48 via heightIn before the clickable — RadioRow also backs the wallet account/network pickers, so one fix lifts five screens; the library download row's file name was the only Details trigger at ~24dp and the whole row is now a 48dp clickable like every other list row (file name and overflow keep their handlers); the wallet change-network row gets heightIn(48) and the recovery-phrase quiz cells grow their padding to reach 48dp. Bare FilterChips stay as-is: m3's Surface(onClick) already enforces the hit area under the 32dp visual
+
+## v1.0.226 — 11 Desember 2026
+
+- Chrome-parity UX: download notification opens in-app, undo closed tab, pull-to-refresh
+- fix: import the engine package BrowserActivity now references (DownloadEngine.EXTRA_OPEN_DOWNLOADS) — CI caught the unresolved reference from the previous commit
+- ktlint: drop the unused Intent import the trampoline carried (CI caught it)
+- fix(e2e): the completed-collector read lateinit downloadEngine in the constructor — observeFlows() runs before initialize() assigns it, so every startup threw UninitializedPropertyAccessException and took the ':browser' process down (warmup could not launch the app; 18 classes red on the flake retry too). Moved beside the speeds collector in initialize(), the established after-assignment spot
+- fix(e2e): the pull-to-refresh host starved the engine's WebView of its ViewTree owners — AndroidView injects lifecycle/viewmodel/savedstate owners into the SwipeRefreshLayout it returns, but the WebView is attached to an inner FrameLayout added by hand, and a WebView that reaches the window without a ViewTreeLifecycleOwner never starts a single navigation (E2E 48768598573: the mock server recorded NOTHING, every engine suite red while the ones attaching into a bare FrameLayout stayed green). The owners are now copied down into the FrameLayout before the first attach. Two companion fixes in the same block: the external swipe.isRefreshing = loading writes are gone (they fought the widget's own reset logic and could re-arm a spinner nobody could dismiss — the engine's LoadingBar already shows progress), and canChildScrollUp is delegated to the attached engine view via canScrollVertically(-1) (SwipeRefreshLayout would otherwise consult the never-scrolling FrameLayout and arm the gesture over every page scroll).
+- fix: the ViewTree owner functions are top-level in androidx.lifecycle / androidx.savedstate with find* getters (verified against the 2.8.7 bytecode), not compose.ui.platform getView* — plus the scroll-up callback's child is nullable. Compilation fixes for the previous commit's intent
+- fix(deps): declare lifecycle-runtime, lifecycle-viewmodel and savedstate-ktx explicitly — the ViewTree owner functions (setViewTreeLifecycleOwner / findViewTreeLifecycleOwner &c) live in those artifacts, and the implementation-scoped transitives from runtime-compose / viewmodel-compose never reached the compile classpath, so every fully-qualified call stayed Unresolved in CI (two red runs). Bytecode-verified against lifecycle-runtime-android 2.8.7 and lifecycle-viewmodel-android 2.8.7
+- fix: call the ViewTree owner functions through imports — the top-level functions' @JvmName files collide with same-package class names, so the Kotlin resolver refused every fully-qualified form (two red runs); the import form is how androidx itself calls them. Same intent as the previous commit, now in compilable form
+- fix: the ViewTree owner functions are View EXTENSIONS — the receiver is the SwipeRefreshLayout itself, so the explicit 'this' argument was one argument too many (run 798: 'Too many arguments'); the imports were already resolving, only the call shape was wrong
+- ktlint: the lifecycle/savedstate imports were wedged into the middle of the compose block — lexicographic order puts androidx.lifecycle and androidx.savedstate AFTER all androidx.compose.* (CI 799: 'Imports must be ordered')
+- fix(e2e): getChildAt(0) returned the SPINNER, not the engine frame — SwipeRefreshLayout's constructor calls createProgressView() which addView(mCircleView)s the circle BEFORE the factory adds the engine FrameLayout, so the frame is child 1 and the original cast 'getChildAt(0) as FrameLayout' threw ClassCastException inside the AndroidView update callback on every recomposition, killing the ':browser' activity before the engine could come up (runs 794-799: every engine suite red, mock server never saw a request, while suites attaching into their own bare FrameLayout stayed green). The frame is now located by TYPE, and scroll-up reachability looks one level below mTarget (the never-scrolling FrameLayout) at the engine view itself
+- fix: the scroll-up callback's child is typed View, so childCount/getChildAt live on a ViewGroup cast — and the update block cannot return out of a lambda, so the missing-frame case is now a ?.also no-op (CI 801 compile errors, both in the new code)
+
+## v1.0.227 — 11 Desember 2026
+
+- feat(opencode): full opencode serve v2 integration — OpenCode Serve preset FIRST in the provider list (above OpenRouter), Basic auth (fixed user 'opencode', password = OPENCODE_PASSWORD), POST /api/session + /api/session/:id/prompt queueing, live SSE /api/event streaming (text + reasoning deltas, execution-end detection, sessionID from data OR the durable aggregateID — bare deltas carry none), Stop = POST /api/session/:id/interrupt, GET /api/model live model list, per-session model switch, and an automatic v1 fallback chain for older servers; password-labelled editor fields + v2-aware helper text; gateway + tests rewritten for the probe-first flow
+- fix: the v2 model mapper produces String? (mapNotNull falls through the JSON's nullable id fallback) — filterNotNull before the blank filter (CI 803 compile error)
+- fix: OpenCodeWire.messageBody takes a non-null model — the v1 fallback path passes model ?: '' (CI 804, the shifted 571:45)
+- ktlint: blank line between the serverV2/lastModel declarations (CI 805 'Declarations ... should have an empty space between')
+- ktlint: blank line BEFORE the commented declaration group, not inside it (CI 806 same 110:5 — the rule wants the comment separated from the preceding declarations)
+- fix: opt-in ExperimentalCoroutinesApi on the three test classes using TestScheduler/UnconfinedTestDispatcher APIs (CI 807 — test compile phase unreachable before the gateway compile fix unblocked it; class-level @OptIn is the repo convention, cf. WalletEngineTest)
+- fix: three test-layer bugs behind CI 808 — (1) ensureSession's 404-fallback rethrow leaked V1Fallback out of the v1 chain instead of falling through to it (straight-line control flow now); (2) the v2 happy-path mock was missing the per-session model-switch POST that maybeSwitchModel fires between create and prompt (every response shifted one slot → hang); (3) prompt-body assertion expected a literal the intro-bearing payload never contains. OllamaLocalTest's first-event window 60s→180s: documented starved-runner flake, exact signature seen in 808 while the hanging sibling tests stalled the shared executor; a healthy run lands the chunk in milliseconds, so discrimination is unchanged
+
+## v1.0.228 — 11 Desember 2026
+
+- feat: opencode chat parity — server sessions, agent picker, permission round-trip
+- fix: padding(start, vertical) mixes two Modifier.padding overloads — none applies; spell it as start+top+bottom (CI 811 compileDebugKotlin)
+- fix: transcript GET carries ?order=asc — the two new tests asserted the bare path (CI 812, expected/actual from the HTML report); OllamaLocal windows 180s/120s → 300s/300s: same documented starved-runner philosophy, still under the 600s chunk period so abort-vs-chunk ordering stays pinned
+
+## v1.0.229 — 12 Desember 2026
+
+- fix(engine): pull-to-refresh removed entirely — the swipe-down that fired Chromium's built-in PTR from the middle of the screen is killed at both the view (OVER_SCROLL_NEVER) and the renderer (document-start overscroll-behavior-y:contain pin, self-healing across SPA head rewrites, unscoped from SignInHostGuard because a scroll-chaining declaration carries no identity signal); refresh belongs to the reload icon alone, and the e2e proves a middle-of-screen pull, a top-of-page pull and a bottom-of-page pull all leave the server hit counter untouched while the icon's reload still lands
+
 ## Catatan: tag di luar garis sejarah edisi ini
 
 97 tag (v1.0.85 s.d. v1.0.181)
