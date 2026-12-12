@@ -52,6 +52,9 @@ const USER_AGENTS_KT = path.join(
 const WEBVIEW_SESSION_KT = path.join(
     ANDROID,
     'engine/src/main/kotlin/com/roombrowser/engine/webview/WebViewEngineSession.kt');
+const PULL_TO_REFRESH_GUARD_KT = path.join(
+    ANDROID,
+    'engine/src/main/kotlin/com/roombrowser/engine/webview/PullToRefreshGuard.kt');
 const GOOGLE_AUTH_NAVIGATION_KT = path.join(
     ANDROID,
     'engine/src/main/kotlin/com/roombrowser/engine/GoogleAuthNavigation.kt');
@@ -389,6 +392,53 @@ if (IS_WEBVIEW) {
             session,
             /MIXED_CONTENT_COMPATIBILITY_MODE/,
             'mixed content compatibility mode is the default branch');
+    });
+
+    // THE GESTURE THAT NEVER REFRESHES (v1.0.229). Chromium's built-in
+    // pull-to-refresh was firing from the MIDDLE of the screen -- a swipe
+    // down lost the user's page -- and the owner's decision is that the
+    // gesture is gone entirely: refresh belongs to the reload icon. The kill
+    // is two independent mechanisms, and this proof pins both at their
+    // source lines: the view-side OVER_SCROLL_NEVER that removes the
+    // overscroll pathway, and the document-start PullToRefreshGuard whose
+    // CSS containment is what Chromium's own PTR is specified to respect
+    // (developer.chrome.com/blog/overscroll-behavior: `contain` disables the
+    // pull-to-refresh action). A WebView too old for document-start scripts
+    // keeps the view-side kill alone, so both halves are asserted, not one.
+    fixture('webview-pull-to-refresh-removed', function () {
+        const session = stripKotlinComments(read(WEBVIEW_SESSION_KT));
+        matches(
+            session,
+            /webView\.overScrollMode\s*=\s*View\.OVER_SCROLL_NEVER/,
+            'the view-side kill: overscroll never leaves a gesture pathway');
+        matches(
+            session,
+            /installPullToRefreshGuard\(\)/,
+            'the renderer-side guard is installed from init');
+        matches(
+            session,
+            /ptrGuardHandler\s*=\s*null/,
+            'the guard handle is released with the session');
+        const guardKt = stripKotlinComments(read(PULL_TO_REFRESH_GUARD_KT));
+        matches(
+            guardKt,
+            /overscroll-behavior-y:\s*contain\s*!important/,
+            'the guard pins the containment value that disables Chromium PTR');
+        matches(
+            guardKt,
+            /if \(window\.__rbNoPtr\) return;/,
+            'the guard is idempotent across document-start runs');
+        matches(
+            guardKt,
+            /MutationObserver/,
+            'the guard re-asserts itself when a SPA rewrites its head');
+        // No bridge, no page-visible global beyond the marker: the guard is
+        // behavioural plumbing, not an identity signal -- which is also why
+        // it is NOT wrapped in SignInHostGuard and must hold on Google hosts
+        // as well (the wrapper would be wrong here, not merely unnecessary).
+        check(
+            guardKt.indexOf('SignInHostGuard.wrap') === -1,
+            'the PTR guard is not host-scoped: it pins Google pages too');
     });
 
     fixture('webview-render-process-recovery', function () {

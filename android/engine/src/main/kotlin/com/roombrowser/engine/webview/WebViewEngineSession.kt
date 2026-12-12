@@ -192,6 +192,14 @@ internal class WebViewEngineSession(
     private var consoleHandler: ScriptHandler? = null
 
     /**
+     * The pull-to-refresh guard's document-start handle ([PullToRefreshGuard]).
+     * Installed once from [init] beside the console patch, for the same
+     * reason: engine-owned plumbing, not an app policy script, so a
+     * reconfigure must not remove and re-add it.
+     */
+    private var ptrGuardHandler: ScriptHandler? = null
+
+    /**
      * Whether the page-world console patch is currently forwarding. The patch
      * buffers from document start regardless, and this mirrors the inspector's
      * sink so a navigation can re-arm the new document.
@@ -820,6 +828,33 @@ internal class WebViewEngineSession(
         }
     }
 
+    /**
+     * Install [PullToRefreshGuard.SCRIPT] at document start.
+     *
+     * SEPARATE FROM [applyPageScripts] and UNGUARDED BY [SignInHostGuard],
+     * both on purpose. The guard is engine plumbing, not an app policy
+     * script, so a reconfigure must never remove and re-add it (the console
+     * patch's reason, verbatim); and unlike every app script this one must
+     * also run on Google's hosts, because Chromium's pull-to-refresh is a
+     * browser affordance that loses the user's scroll position on a Google
+     * page exactly as fast as anywhere else -- the anti-abuse argument for
+     * excluding Google hosts does not apply to a scroll-chaining declaration
+     * that carries no identity signal (see [PullToRefreshGuard] for the full
+     * reasoning).
+     */
+    private fun installPullToRefreshGuard() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        runCatching { ptrGuardHandler?.remove() }
+        ptrGuardHandler = null
+        runCatching {
+            ptrGuardHandler = WebViewCompat.addDocumentStartJavaScript(
+                webView,
+                PullToRefreshGuard.SCRIPT,
+                setOf("*")
+            )
+        }
+    }
+
     // ---- scripting --------------------------------------------------------
 
     /**
@@ -1209,6 +1244,7 @@ internal class WebViewEngineSession(
         vaultHandler = null
         walletHandler = null
         consoleHandler = null
+        ptrGuardHandler = null
         consoleArmed = false
         customView = null
         customViewCallback = null
@@ -2329,6 +2365,19 @@ internal class WebViewEngineSession(
 
     init {
         webView.isFocusable = true
+        // PULL-TO-REFRESH, KILLED AT THE VIEW (user mandate, v1.0.229): the
+        // WebView's own Chromium implements a built-in pull-to-refresh, and
+        // its gesture recognition leaks -- a swipe down fired it from the
+        // middle of a page, a fling that reached the top fired it, an inner
+        // scroller's overscroll fired it. The user's decision is that the
+        // gesture NEVER refreshes: refresh belongs to the reload icon (bottom
+        // bar, Page Actions), so the engine pins BOTH kill mechanisms.
+        // OVER_SCROLL_NEVER here is the compositor half -- it removes the
+        // view's overscroll handling entirely (no rubber-band, no glow, and
+        // no overscroll pathway for a pull gesture to travel) -- while the
+        // document-start [PullToRefreshGuard] is the renderer half. A WebView
+        // too old for document-start scripts keeps this half alone.
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
         configure(profile)
         webView.webViewClient = webViewClient
         webView.webChromeClient = webChromeClient
@@ -2359,6 +2408,9 @@ internal class WebViewEngineSession(
         // After the clients and the console bridge, so the patch's target global
         // exists by the time any document runs it.
         installConsolePatch()
+        // The renderer half of the pull-to-refresh kill, beside the console
+        // patch: once per session life, never re-applied by [applyPageScripts].
+        installPullToRefreshGuard()
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
             listener?.onDownloadRequest(
                 this@WebViewEngineSession,
