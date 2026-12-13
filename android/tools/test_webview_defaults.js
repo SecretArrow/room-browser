@@ -55,6 +55,9 @@ const WEBVIEW_SESSION_KT = path.join(
 const PULL_TO_REFRESH_GUARD_KT = path.join(
     ANDROID,
     'engine/src/main/kotlin/com/roombrowser/engine/webview/PullToRefreshGuard.kt');
+const BROWSER_CONTENT_KT = path.join(
+    ANDROID,
+    'app/src/main/kotlin/com/roombrowser/browser/ui/BrowserContent.kt');
 const GOOGLE_AUTH_NAVIGATION_KT = path.join(
     ANDROID,
     'engine/src/main/kotlin/com/roombrowser/engine/GoogleAuthNavigation.kt');
@@ -432,6 +435,36 @@ if (IS_WEBVIEW) {
             guardKt,
             /MutationObserver/,
             'the guard re-asserts itself when a SPA rewrites its head');
+        // THE v1.0.230 PERFORMANCE PIN (the "berat dan lambat" regression):
+        // the v1.0.229 script observed the whole document (`subtree: true`)
+        // and appended a fresh <style> per callback -- an append is itself a
+        // mutation, so the observer fed itself and every dynamic page stacked
+        // hundreds of style elements while the main thread did mutation
+        // bookkeeping. The observe options must carry childList WITHOUT
+        // subtree, and the whole-document form may never come back.
+        check(
+            guardKt.indexOf('subtree: true') === -1,
+            'the guard observer is head-children-only: the whole-document watch that made every dynamic page slow is gone');
+        // The pin is one TAGGED style per document: a re-run that finds the
+        // tag appends nothing, so no code path can stack style elements.
+        matches(
+            guardKt,
+            /style\.setAttribute\(TAG, 'a'\)/,
+            'the guard styles its pin with the idempotency tag');
+        matches(
+            guardKt,
+            /observer\.disconnect\(\)/,
+            'the observer retires once the pin is confirmed, instead of firing for the document life');
+        // THE v1.0.230 APP-HALF PIN: the dd78cdd-era EngineViewHost wrapped
+        // the engine in a SwipeRefreshLayout -- the app-level PTR the owner
+        // reported STILL ALIVE in v1.0.229, because the engine-side kill
+        // could not reach a wrapper ABOVE the WebView. The app's browser
+        // content may not name the widget at all: any re-introduction is the
+        // banned gesture coming back, whatever the engine does.
+        const content = stripKotlinComments(read(BROWSER_CONTENT_KT));
+        check(
+            content.indexOf('SwipeRefreshLayout') === -1,
+            'the app hosts the engine in a bare container: no SwipeRefreshLayout anywhere in the browser content');
         // No bridge, no page-visible global beyond the marker: the guard is
         // behavioural plumbing, not an identity signal -- which is also why
         // it is NOT wrapped in SignInHostGuard and must hold on Google hosts

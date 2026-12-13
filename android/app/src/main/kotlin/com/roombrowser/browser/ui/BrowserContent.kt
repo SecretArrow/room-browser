@@ -68,7 +68,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -81,12 +80,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.findViewTreeLifecycleOwner
-import androidx.lifecycle.findViewTreeViewModelStoreOwner
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.lifecycle.setViewTreeViewModelStoreOwner
-import androidx.savedstate.findViewTreeSavedStateRegistryOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.roombrowser.browser.BrowserViewModel
 import com.roombrowser.browser.CertificateNotice
 import com.roombrowser.browser.PageError
@@ -654,120 +647,45 @@ private fun android.content.Context.openWirelessSettings() {
 
 @Composable
 private fun EngineViewHost(viewModel: BrowserViewModel) {
-    // Pull-to-refresh, Chrome's most-used page gesture after scrolling. The
-    // engine host is a View-world interop, and a WebView emits no Compose
-    // nested-scroll signals for a Compose pull-to-refresh to listen to, so the
-    // container is the View one: SwipeRefreshLayout carries the FrameLayout,
-    // and decides scroll-up reachability through the WebView's own state
-    // (onChildScrollUpCallback below — without it the gesture would swallow
-    // every upward scroll of the page).
-    //
-    // Refresh = reload(), the toolbar's own reload, not a loadUrl(url): reload
-    // keeps history, scroll position and form state the way a pull-to-refresh
-    // is expected to. The indicator holds the profile accent. The spinner is
-    // NOT driven from the outside: writing swipe.isRefreshing on every load
-    // state tick fought the widget's own reset logic (it clears itself when a
-    // refresh completes), and a write that lands after the widget's reset
-    // re-arms a spinner nobody can dismiss — the engine's own LoadingBar
-    // already shows load progress.
-    //
-    // THE TREE-OWNER PLUMBING is load-bearing. AndroidView injects the
-    // Compose tree owners (lifecycle, view model store, saved state) into the
-    // view it returns — the SwipeRefreshLayout here — but NOT into children
-    // added to it afterwards by hand, and the engine attaches its WebView to
-    // the inner FrameLayout exactly that way (attachTo below). A WebView that
-    // reaches the window without a ViewTreeLifecycleOwner does not load:
-    // the androidx.webkit pieces the engine wires (profile data-directory
-    // binding, the proxy controller) sit behind those owners, and every
-    // navigation simply never starts — no request, no error, a blank surface
-    // (E2E run 48768598573: the mock server recorded NOTHING for any test,
-    // while the suites that attach the WebView straight into a bare
-    // FrameLayout stayed green). Copying the owners from the SwipeRefreshLayout
-    // into the FrameLayout before the first attach restores the same
-    // environment the WebView had when the FrameLayout itself was the root.
-    val extras = LocalRoomExtras.current
-    val accent = extras.primary.toArgb()
+    // A BARE FrameLayout, on purpose: NO pull-to-refresh wrapper of any kind
+    // (user mandate, v1.0.230 — "hapus saja fitur pull-to-refresh karena
+    // mengganggu, pakai icon refresh aja"). The dd78cdd-era host wrapped the
+    // engine in a SwipeRefreshLayout whose spinner fired on a swipe-down —
+    // the exact gesture the owner banned — and the engine-side kill this
+    // build pairs with (PullToRefreshGuard + OVER_SCROLL_NEVER) already
+    // removes Chromium's own PTR, so a wrapper here would be the only
+    // pull-to-refresh left in the app. Refresh is the reload icon's job
+    // (bottom bar / Page Actions), and the engine's LoadingBar already shows
+    // load progress — a spinner here showed the same thing twice. The
+    // ViewTree owner plumbing the wrapper needed is gone with it: AndroidView
+    // injects the tree owners into the view IT returns, and a bare
+    // FrameLayout returned by this factory receives them directly — nothing to
+    // copy down, and the attach path is the original one every pre-dd78cdd
+    // suite ran green on.
     AndroidView(
         factory = { context ->
-            androidx.swiperefreshlayout.widget.SwipeRefreshLayout(context).apply {
+            FrameLayout(context).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
-                setColorSchemeColors(accent)
-                setOnRefreshListener { viewModel.reload() }
-                val frame = FrameLayout(context).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                }
-                // The owners the SwipeRefreshLayout itself received from
-                // AndroidView, handed down to the container the WebView will
-                // actually live in — set BEFORE addView, so the child is born
-                // into a tree that already answers them. These are View
-                // EXTENSION functions (androidx.lifecycle / androidx.savedstate
-                // @JvmName files — the import form is how androidx itself
-                // calls them): the receiver is this SwipeRefreshLayout, so no
-                // explicit view argument.
-                setViewTreeLifecycleOwner(findViewTreeLifecycleOwner())
-                setViewTreeViewModelStoreOwner(findViewTreeViewModelStoreOwner())
-                setViewTreeSavedStateRegistryOwner(findViewTreeSavedStateRegistryOwner())
-                addView(frame)
-                // Scroll-up reachability is the ENGINE's, not this container's:
-                // SwipeRefreshLayout's own canChildScrollUp() would consult
-                // mTarget — the FrameLayout, a plain container that never
-                // scrolls — and answer false forever, arming the gesture over
-                // every page scroll. The callback receives mTarget, so look
-                // one level down: whatever view the engine attached (a View
-                // method — no engine type named here, see EngineBoundaryTest)
-                // knows whether its content is scrolled up. Empty container =
-                // no page yet = pull-to-refresh is exactly what should fire.
-                setOnChildScrollUpCallback { _, child ->
-                    val group = child as? ViewGroup
-                    group != null && (0 until group.childCount).any {
-                        group.getChildAt(it).canScrollVertically(-1)
-                    }
-                }
             }
         },
-        update = { swipe ->
-            // THE CIRCLE VIEW IS CHILD 0. SwipeRefreshLayout's constructor
-            // calls createProgressView(), which addView(mCircleView)s the
-            // spinner BEFORE the factory ever adds the engine frame — so the
-            // frame is child 1, and the original getChildAt(0) here returned
-            // the CircleImageView. Casting THAT to FrameLayout threw a
-            // ClassCastException inside the AndroidView update callback on
-            // every recomposition, killing the ':browser' activity before the
-            // engine could come up (CI runs 794-799: every engine suite red
-            // with the mock server never seeing a single request, while the
-            // suites that attach into their own bare FrameLayout stayed
-            // green). Locate the frame by TYPE, not by index, and skip the
-            // attach when it is absent (teardown): a lambda return is
-            // prohibited in the update block, so the null case falls through
-            // as a no-op.
-            (0 until swipe.childCount)
-                .map { swipe.getChildAt(it) }
-                .filterIsInstance<FrameLayout>()
-                .firstOrNull()
-                ?.also { frame ->
-                    // Swap-in semantics for the ACTIVE tab's engine.
-                    // Attaching and detaching is the ENGINE's business —
-                    // GeckoView requires its session to be released before
-                    // another is attached, and a bare addView/removeView
-                    // cannot express that — so the host hands the swap to
-                    // the ViewModel, which goes through the facade. This
-                    // runs on EVERY engine swap (activeSession is Compose
-                    // state), even when pageState alone would not have
-                    // recomposed, and it also fires the navigation/restore
-                    // queued while the engine had no parent (see
-                    // BrowserViewModel.runWhenAttached).
-                    viewModel.attachActiveSessionTo(frame)
-                }
+        update = { frame ->
+            // Swap-in semantics for the ACTIVE tab's engine. Attaching and
+            // detaching is the ENGINE's business — GeckoView requires its
+            // session to be released before another is attached, and a bare
+            // addView/removeView cannot express that — so the host hands the
+            // swap to the ViewModel, which goes through the facade. This runs
+            // on EVERY engine swap (activeSession is Compose state), even when
+            // pageState alone would not have recomposed, and it also fires the
+            // navigation/restore queued while the engine had no parent (see
+            // BrowserViewModel.runWhenAttached).
+            viewModel.attachActiveSessionTo(frame)
         },
-        onRelease = { swipe ->
+        onRelease = { frame ->
             viewModel.detachAttachedSession()
-            swipe.removeAllViews()
+            frame.removeAllViews()
         },
         modifier = Modifier.fillMaxSize()
     )

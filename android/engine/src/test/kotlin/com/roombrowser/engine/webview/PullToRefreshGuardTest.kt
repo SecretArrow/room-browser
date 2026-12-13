@@ -58,7 +58,48 @@ class PullToRefreshGuardTest {
         // self-healing half: a rewritten head gets the rule re-pinned, or the
         // pull-to-refresh the user banned re-arms one route into the session.
         assertThat(PullToRefreshGuard.SCRIPT).contains("MutationObserver")
-        assertThat(PullToRefreshGuard.SCRIPT).contains("childList: true, subtree: true")
+        // HEAD-CHILDREN-ONLY: `subtree: true` is the v1.0.229 bug the owner
+        // paid for in every page load. Watching the whole document meant a
+        // callback per body mutation, and the v1.0.229 callback APPENDED a
+        // fresh <style> -- an append is itself a mutation, so the observer
+        // fed itself and every dynamic page stacked hundreds of style
+        // elements. The observe options must carry childList WITHOUT
+        // subtree, and nothing may re-introduce the subtree form.
+        assertThat(PullToRefreshGuard.SCRIPT)
+            .contains("childList: true }")
+        assertThat(PullToRefreshGuard.SCRIPT)
+            .doesNotContain("subtree: true")
+    }
+
+    @Test
+    fun the_guard_can_never_stack_style_elements_the_loop_is_dead() {
+        // THE v1.0.230 REGRESSION PIN (the "berat dan lambat" bug). Two
+        // independent locks make the append-mutation feedback loop
+        // impossible: (1) the pin function is IDEMPOTENT -- it probes for a
+        // tagged style first and returns before creating anything, so a
+        // re-entry appends nothing; (2) the observer callback DISCONNECTS
+        // itself the moment the tagged style is confirmed present, so even a
+        // noisy page ends with the observer gone, not the observer firing
+        // forever. Both must hold, or the next refactor re-arms the loop.
+        assertThat(PullToRefreshGuard.SCRIPT)
+            .contains("head.querySelector('style[' + TAG + ']')")
+        assertThat(PullToRefreshGuard.SCRIPT)
+            .contains("style.setAttribute(TAG, 'a')")
+        assertThat(PullToRefreshGuard.SCRIPT).contains("observer.disconnect()")
+        // The TAG constant is the idempotency key, and the constant beside
+        // PINNED_VALUE is the one future callers read -- they must agree.
+        assertThat(PullToRefreshGuard.SCRIPT).contains(PullToRefreshGuard.STYLE_TAG)
+    }
+
+    @Test
+    fun the_guard_walks_no_frames_the_document_start_pass_already_did() {
+        // v1.0.229 walked window.frames and pinned every same-process child
+        // from the top document. WebViewCompat registers this script for
+        // `setOf("*")`, so every iframe runs it as its own document-start
+        // pass: the walk was pure duplicated work on every frame-bearing
+        // page, and it is gone.
+        assertThat(PullToRefreshGuard.SCRIPT).doesNotContain("frames")
+        assertThat(PullToRefreshGuard.SCRIPT).doesNotContain("pinAll")
     }
 
     @Test

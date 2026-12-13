@@ -259,7 +259,6 @@ dependencies {
     implementation(libs.androidx.webkit)
     // Pull-to-refresh around the engine host — the WebView emits no Compose
     // nested-scroll signals, so the gesture needs the View-world container.
-    implementation(libs.androidx.swiperefreshlayout)
 
     implementation(libs.androidx.camera.core)
     implementation(libs.androidx.camera.camera2)
