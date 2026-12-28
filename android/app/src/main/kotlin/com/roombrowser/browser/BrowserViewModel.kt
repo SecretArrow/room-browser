@@ -3261,6 +3261,7 @@ class BrowserViewModel(
     fun cancelDownload(id: Long) { if (::downloadEngine.isInitialized) downloadEngine.cancel(id) }
     fun retryDownload(id: Long) { if (::downloadEngine.isInitialized) downloadEngine.retry(id) }
     fun deleteDownload(id: Long) { if (::downloadEngine.isInitialized) downloadEngine.delete(id) }
+
     /**
      * Open/share a finished download THROUGH THE TRAMPOLINE, not the engine.
      *
