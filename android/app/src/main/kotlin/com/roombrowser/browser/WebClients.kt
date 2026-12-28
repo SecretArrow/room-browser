@@ -205,6 +205,22 @@ class RoomSessionListener(
         fun onFileChooserRequest(intent: Intent, accept: (Array<Uri>?) -> Unit)
 
         /**
+         * The page activated a date/time field (`date`, `time`, `month`,
+         * `datetime-local`). The engine cannot show the picker itself -- its
+         * WebViews hold no window a dialog could attach to -- so the host
+         * shows a native one and answers [respond] with the field's new value
+         * in the field's own format, or null when the user dismissed it.
+         */
+        fun onDateTimePickRequest(
+            session: EngineSession,
+            type: String,
+            value: String,
+            min: String,
+            max: String,
+            respond: (String?) -> Unit
+        )
+
+        /**
          * A message from one of this session's page-world bridges. [payload]
          * is page-controlled and must be treated as hostile; the session's own
          * URL is the anchor it is validated against.
@@ -627,6 +643,17 @@ class RoomSessionListener(
 
     override fun onFileChooserRequest(intent: Intent, accept: (Array<Uri>?) -> Unit) {
         callbacks.onFileChooserRequest(intent, accept)
+    }
+
+    override fun onDateTimePickRequest(
+        session: EngineSession,
+        type: String,
+        value: String,
+        min: String,
+        max: String,
+        respond: (String?) -> Unit
+    ) {
+        callbacks.onDateTimePickRequest(session, type, value, min, max, respond)
     }
 
     override fun onPageMessage(session: EngineSession, channel: String, payload: String) {

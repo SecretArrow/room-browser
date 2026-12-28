@@ -35,11 +35,29 @@ class DownloadOpenTrampolineActivity : Activity() {
         val id = intent.getLongExtra(EXTRA_ID, -1L)
         val action = intent.getStringExtra(EXTRA_ACTION)
         val engine = DownloadEngine.current
-        when (action) {
-            ACTION_OPEN -> engine?.open(id)
-            ACTION_SHARE -> engine?.share(id)
+        if (engine == null) {
+            // The engine process is gone (a profile switch or a low-memory
+            // kill): there is no row to read and no handler to stack, and a
+            // themeless activity with nothing to show must not linger.
+            finish()
+            return
         }
-        finish()
+        when (action) {
+            // `this` is the point: the engine starts the file's handler on
+            // THIS activity's task, without the new-task flag, so the viewer
+            // stacks on the browser's own task and BACK returns the user to
+            // the profile they were in. The engine-context new-task start
+            // that used to answer these taps put the viewer in its own task,
+            // and closing it landed on the launcher -- the user was out of
+            // the app ("keluar profile") the moment they looked at a file.
+            // The finish arrives in onDone, AFTER the handler is stacked:
+            // finishing first would leave the launch posting from a dead
+            // activity, and the task the handler landed on would dissolve
+            // with the trampoline still its root.
+            ACTION_OPEN -> engine.open(id, this) { runOnUiThread { finish() } }
+            ACTION_SHARE -> engine.share(id, this) { runOnUiThread { finish() } }
+            else -> finish()
+        }
     }
 
     companion object {

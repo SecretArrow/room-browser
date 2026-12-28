@@ -561,6 +561,35 @@ interface EngineSessionListener {
     }
 
     /**
+     * The page activated a date/time field the engine cannot serve with its
+     * own UI: the WebView edition's WebViews hold no window a dialog could
+     * attach to (they are created with the application context on purpose --
+     * they outlive activities), so the tap is bridged out and the HOST shows
+     * a native picker.
+     *
+     * [type] is the input's own type string -- `date`, `time`, `month` or
+     * `datetime-local` -- and [value], [min] and [max] are the field's
+     * current value and bounds in that type's format, empty when the page
+     * left them unset. [respond] answers with the field's new value in the
+     * same format, or null when the user dismissed the picker; it is exactly
+     * once and main-threaded, and a superseding activation answers the
+     * previous request with null on its own.
+     *
+     * The default dismisses, for the same reason the file chooser's does: a
+     * session with no UI must answer rather than leave the field waiting.
+     */
+    fun onDateTimePickRequest(
+        session: EngineSession,
+        type: String,
+        value: String,
+        min: String,
+        max: String,
+        respond: (String?) -> Unit
+    ) {
+        respond(null)
+    }
+
+    /**
      * A message from one of this session's page-world scripts.
      *
      * THE TRANSPORT REPLACEMENT. GeckoView has no `@JavascriptInterface` and no

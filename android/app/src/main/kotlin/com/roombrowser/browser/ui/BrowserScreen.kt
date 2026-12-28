@@ -171,6 +171,22 @@ fun BrowserScreen(
         filePicker.launch(request.intent)
     }
 
+    // The page's date/time fields. The engine bridges the tap out (its
+    // WebViews hold no window a dialog could attach to -- the whole reason
+    // a date field used to do nothing), and only this layer can show the
+    // native picker. The guard mirrors the file chooser's: a recomposition
+    // must not re-show a dialog that is already up.
+    val datePick = viewModel.pendingDatePick
+    val shownDatePick = remember { mutableStateOf<Any?>(null) }
+    LaunchedEffect(datePick) {
+        val request = datePick ?: return@LaunchedEffect
+        if (shownDatePick.value === request) return@LaunchedEffect
+        shownDatePick.value = request
+        DateTimePickDialogs.show(activity, request) { answer ->
+            viewModel.answerDatePick(answer)
+        }
+    }
+
     // Legacy (API 28) download storage. The ViewModel bumps the counter when
     // a download is enqueued without the permission this Android version
     // needs to save it; the system dialog itself is fired HERE, because only

@@ -119,7 +119,7 @@ class BlobReaderScriptTest {
         // A false from begin is a refusal: the script must return without
         // slicing, not fall through into the pump.
         assertThat(BlobReaderScript.forUrl("id", url))
-            .contains("if (!iface.begin(ID, blob.size, name)) return;")
+            .contains("if (!window.${WebViewBlobDownloads.INTERFACE}.begin(ID, blob.size, name)) return;")
     }
 
     @Test
@@ -128,6 +128,76 @@ class BlobReaderScriptTest {
         // fails through the normal error channel instead of hanging the native
         // side until its watchdog fires.
         assertThat(BlobReaderScript.forUrl("id", url))
-            .contains("typeof iface.begin !== 'function'")
+            .contains("typeof window.${WebViewBlobDownloads.INTERFACE}.begin !== 'function'")
+    }
+
+    @Test
+    fun the_ledgers_blob_is_read_before_any_fetch_is_attempted() {
+        // v1.0.231: a blob the page still holds is an in-memory object -- no
+        // request, so no CSP can refuse it (a strict `connect-src` without
+        // `blob:` killed the fetch-first read on exactly the sites the user
+        // reported). The ledger lookup has to come FIRST, and the whole
+        // read must be able to finish without fetch ever running.
+        val script = BlobReaderScript.forUrl("id", url)
+        val ledgerAt = script.indexOf(DownloadLedger.BLOB_LOOKUP)
+        val fetchAt = script.indexOf("fetch(URL_)")
+        assertThat(ledgerAt).isAtLeast(0)
+        assertThat(fetchAt).isAtLeast(0)
+        assertThat(ledgerAt).isLessThan(fetchAt)
+    }
+
+    @Test
+    fun the_direct_read_short_circuits_the_fetch_entirely() {
+        // When the ledger holds the blob there is nothing to fall through
+        // to: the transfer runs on the direct object and returns before the
+        // fetch line is ever reached.
+        val script = BlobReaderScript.forUrl("id", url)
+        assertThat(script).contains("var direct = directBlob();")
+        assertThat(script).contains("if (direct) {")
+        assertThat(script).contains("transfer(direct);")
+        val directAt = script.indexOf("if (direct) {")
+        val fetchAt = script.indexOf("fetch(URL_)")
+        assertThat(directAt).isLessThan(fetchAt)
+    }
+
+    @Test
+    fun a_data_url_decodes_itself_when_fetch_is_refused() {
+        // A data: URL's bytes are in the string; when the fetch is refused
+        // (CSP again) the bytes are decoded where they stand -- atob for the
+        // base64 form, percent-decoding otherwise -- and the same transfer
+        // runs. No fetch can be REQUIRED for a data: URL.
+        val script = BlobReaderScript.forUrl("id", "data:application/pdf;base64,JVBERi0=")
+        assertThat(script).contains("/^data:/i.test(URL_)")
+        assertThat(script).contains("atob(payload)")
+        assertThat(script).contains("decodeURIComponent(payload)")
+        // The local decode is a FALLBACK: the fetch attempt still comes
+        // first, so a page that can serve it either way keeps the old path.
+        // (The decode's own function definition sits anywhere; the CALL is
+        // the fallback, and that is what is ordered against fetch.)
+        val decodeAt = script.indexOf("transfer(decodeDataUrl())")
+        val fetchAt = script.indexOf("fetch(URL_)")
+        assertThat(decodeAt).isGreaterThan(fetchAt)
+    }
+
+    @Test
+    fun the_name_comes_from_the_ledger_before_the_dom_scan() {
+        // Dynamic exporters remove the anchor right after a.click(), so the
+        // DOM scan at read time finds nothing; the ledger captured the name
+        // at click time. Ledger first, DOM second.
+        val script = BlobReaderScript.forUrl("id", url)
+        val ledgerNameAt = script.indexOf("names[URL_]")
+        val domScanAt = script.indexOf("querySelectorAll('a[download]')")
+        assertThat(ledgerNameAt).isAtLeast(0)
+        assertThat(domScanAt).isAtLeast(0)
+        assertThat(ledgerNameAt).isLessThan(domScanAt)
+    }
+
+    @Test
+    fun same_origin_iframe_ledgers_are_searched_for_both_name_and_blob() {
+        // A blob created inside a same-origin iframe is reachable from the
+        // main frame (the read runs there), but its ledger lives on the
+        // iframe's window; both lookups must walk the frames.
+        val script = BlobReaderScript.forUrl("id", url)
+        assertThat(script).contains("frames[i].contentWindow")
     }
 }

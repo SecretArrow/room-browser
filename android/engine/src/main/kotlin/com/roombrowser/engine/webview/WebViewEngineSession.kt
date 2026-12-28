@@ -200,6 +200,28 @@ internal class WebViewEngineSession(
     private var ptrGuardHandler: ScriptHandler? = null
 
     /**
+     * The download ledger's document-start handle ([DownloadLedger]).
+     * Installed once from [init] beside the PTR guard: engine plumbing that
+     * a reconfigure must not remove and re-add, exactly like its sibling.
+     */
+    private var downloadLedgerHandler: ScriptHandler? = null
+
+    /**
+     * The date/time picker activation script's document-start handle
+     * ([DateTimePickerScript]). Installed once from [init]: engine plumbing,
+     * not an app policy script.
+     */
+    private var datePickerScriptHandler: ScriptHandler? = null
+
+    /**
+     * The date/time pick the page currently has live, by its correlation
+     * token: a second activation supersedes the first (the old field gets a
+     * null answer), and exactly one dialog is ever live.
+     */
+    @Volatile
+    private var pendingDateTimePickToken: String? = null
+
+    /**
      * Whether the page-world console patch is currently forwarding. The patch
      * buffers from document start regardless, and this mirrors the inspector's
      * sink so a navigation can re-arm the new document.
@@ -855,6 +877,49 @@ internal class WebViewEngineSession(
         }
     }
 
+    /**
+     * Install [DownloadLedger.SCRIPT] at document start.
+     *
+     * Engine plumbing beside its siblings: installed once, never re-added by a
+     * reconfigure. Guarded by [SignInHostGuard] because the ledger wraps a
+     * page API (`URL.createObjectURL`), a page-visible patch this app keeps
+     * off Google's hosts; downloads there fall back to the fetch read the
+     * engine always had.
+     */
+    private fun installDownloadLedger() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        runCatching { downloadLedgerHandler?.remove() }
+        downloadLedgerHandler = null
+        runCatching {
+            downloadLedgerHandler = WebViewCompat.addDocumentStartJavaScript(
+                webView,
+                SignInHostGuard.wrap(DownloadLedger.SCRIPT),
+                setOf("*")
+            )
+        }
+    }
+
+    /**
+     * Install [DateTimePickerScript.SCRIPT] at document start.
+     *
+     * Engine plumbing beside its siblings, guarded by [SignInHostGuard] like
+     * the ledger: it adds a page-visible surface, and the anti-abuse stance
+     * for Google's hosts is worth more than a date field no sign-in page
+     * carries.
+     */
+    private fun installDatePickerScript() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        runCatching { datePickerScriptHandler?.remove() }
+        datePickerScriptHandler = null
+        runCatching {
+            datePickerScriptHandler = WebViewCompat.addDocumentStartJavaScript(
+                webView,
+                SignInHostGuard.wrap(DateTimePickerScript.SCRIPT),
+                setOf("*")
+            )
+        }
+    }
+
     // ---- scripting --------------------------------------------------------
 
     /**
@@ -1227,6 +1292,11 @@ internal class WebViewEngineSession(
         // Before the WebView is destroyed: an in-flight blob read is waiting on
         // this view's document, and its callback would otherwise never arrive.
         blobDownloads.cancelAll()
+        // A pending date/time pick is waiting on this view's document too:
+        // answer it with nothing so the dialog chain the app is showing
+        // settles, and the field's framework listeners see no value.
+        pendingDateTimePickToken?.let { deliverDateTimePick(it, null) }
+        pendingDateTimePickToken = null
         runOnMain {
             // The order is the app's (BrowserViewModel.destroyWebViewQuiet,
             // BrowserViewModel.kt:1398-1419): stop the load, take the view out
@@ -1245,6 +1315,8 @@ internal class WebViewEngineSession(
         walletHandler = null
         consoleHandler = null
         ptrGuardHandler = null
+        downloadLedgerHandler = null
+        datePickerScriptHandler = null
         consoleArmed = false
         customView = null
         customViewCallback = null
@@ -2321,6 +2393,49 @@ internal class WebViewEngineSession(
     private val blobDownloads = WebViewBlobDownloads(webView.context)
 
     /**
+     * The native half of the date/time pickers: the page-side activation
+     * script (`DateTimePickerScript`, installed at document start) reports a
+     * tap on a date/time/month/datetime-local field, the app layer shows a
+     * native dialog in the browser's own activity (the engine's WebViews
+     * hold no window a dialog could attach to -- see DateTimePickerScript),
+     * and the answer travels back through [deliverDateTimePick] into the
+     * field the page tapped.
+     *
+     * JavaBridge thread only, like every page-facing entry point: the pick
+     * is handed to the main thread before anything page-visible happens.
+     */
+    private val datePickerBridge = object {
+        @android.webkit.JavascriptInterface
+        fun pick(token: String, type: String, value: String, min: String, max: String) {
+            runOnMain {
+                if (closed) return@runOnMain
+                // A second activation supersedes the first: the old field is
+                // answered with nothing, so exactly one dialog is ever live
+                // and no field keeps waiting on a ghost.
+                pendingDateTimePickToken?.let { deliverDateTimePick(it, null) }
+                pendingDateTimePickToken = token
+                val respond: (String?) -> Unit = { answer ->
+                    runOnMain {
+                        if (pendingDateTimePickToken == token) pendingDateTimePickToken = null
+                        if (!closed) deliverDateTimePick(token, answer)
+                    }
+                }
+                val asked = listener?.onDateTimePickRequest(
+                    this@WebViewEngineSession, type, value, min, max, respond
+                )
+                if (asked == null) respond(null)
+            }
+        }
+    }
+
+    /** Write a picked value back into the page's field, main thread only. */
+    private fun deliverDateTimePick(token: String, value: String?) {
+        runCatching {
+            webView.evaluateJavascript(DateTimePickerScript.deliverScript(token, value), null)
+        }
+    }
+
+    /**
      * Wiring, deliberately LAST in the file.
      *
      * Kotlin runs property initialisers and `init` blocks in the order they
@@ -2405,12 +2520,19 @@ internal class WebViewEngineSession(
         // Same reason as the three above: it has to be reachable before a page
         // can ask for one of its own downloads to be read.
         webView.addJavascriptInterface(blobDownloads.bridge, WebViewBlobDownloads.INTERFACE)
+        // Reachable before any document activates a date field: the
+        // document-start picker script below is what calls it.
+        webView.addJavascriptInterface(datePickerBridge, DateTimePickerScript.INTERFACE)
         // After the clients and the console bridge, so the patch's target global
         // exists by the time any document runs it.
         installConsolePatch()
         // The renderer half of the pull-to-refresh kill, beside the console
         // patch: once per session life, never re-applied by [applyPageScripts].
         installPullToRefreshGuard()
+        // The download ledger and the date-picker activation script, beside
+        // their siblings: engine plumbing, once per session life.
+        installDownloadLedger()
+        installDatePickerScript()
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
             listener?.onDownloadRequest(
                 this@WebViewEngineSession,

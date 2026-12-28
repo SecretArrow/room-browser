@@ -26,6 +26,7 @@ import com.roombrowser.agent.ui.AiTasksActivity
 import com.roombrowser.agent.ui.LocalAiActivity
 import com.roombrowser.browser.engine.DnsMonitor
 import com.roombrowser.browser.engine.DownloadEngine
+import com.roombrowser.browser.engine.DownloadOpenTrampolineActivity
 import com.roombrowser.browser.engine.NetworkIdentity
 import com.roombrowser.browser.engine.ProfileEngine
 import com.roombrowser.browser.macro.MacroRecordState
@@ -915,6 +916,40 @@ class BrowserViewModel(
     }
 
     /**
+     * A date/time field the page activated, waiting for the browser UI to
+     * show its native picker.
+     *
+     * The engine cannot show the dialog itself: its WebViews are created
+     * with the application context (they deliberately outlive activities),
+     * which carries no window a dialog could attach to -- so the tap is
+     * bridged out to here and the UI layer, which owns the activity, shows
+     * the picker. Held as state like the file chooser for the same reasons:
+     * an unanswered request is a field that never settles, and a second
+     * activation cancels the first rather than dropping it.
+     */
+    data class DateTimePickRequest(
+        val type: String,
+        val value: String,
+        val min: String,
+        val max: String,
+        val respond: (String?) -> Unit
+    )
+
+    var pendingDatePick by mutableStateOf<DateTimePickRequest?>(null)
+        private set
+
+    fun requestDatePick(type: String, value: String, min: String, max: String, respond: (String?) -> Unit) {
+        pendingDatePick?.respond?.invoke(null)
+        pendingDatePick = DateTimePickRequest(type, value, min, max, respond)
+    }
+
+    /** Answer the outstanding pick, if any. `null` means the user dismissed the dialog. */
+    fun answerDatePick(value: String?) {
+        pendingDatePick?.respond?.invoke(value)
+        pendingDatePick = null
+    }
+
+    /**
      * A page the user asked to keep, waiting for the browser UI to print it.
      *
      * The print sheet belongs to the Activity and the engine module only ever
@@ -1381,6 +1416,24 @@ class BrowserViewModel(
 
         override fun onFileChooserRequest(intent: Intent, accept: (Array<Uri>?) -> Unit) =
             this@BrowserViewModel.onFileChooserRequest(intent, accept)
+
+        override fun onDateTimePickRequest(
+            session: EngineSession,
+            type: String,
+            value: String,
+            min: String,
+            max: String,
+            respond: (String?) -> Unit
+        ) {
+            // A background tab cannot have received the tap that activated
+            // the field, and a picker over the wrong tab's page would write
+            // the answer to an input the user cannot see. Answer nothing.
+            if (session !== activeSession) {
+                respond(null)
+                return
+            }
+            requestDatePick(type, value, min, max, respond)
+        }
 
         override fun onDownloadRequest(
             session: EngineSession,
@@ -3208,8 +3261,29 @@ class BrowserViewModel(
     fun cancelDownload(id: Long) { if (::downloadEngine.isInitialized) downloadEngine.cancel(id) }
     fun retryDownload(id: Long) { if (::downloadEngine.isInitialized) downloadEngine.retry(id) }
     fun deleteDownload(id: Long) { if (::downloadEngine.isInitialized) downloadEngine.delete(id) }
-    fun openDownload(id: Long) { if (::downloadEngine.isInitialized) downloadEngine.open(id) }
-    fun shareDownload(id: Long) { if (::downloadEngine.isInitialized) downloadEngine.share(id) }
+    /**
+     * Open/share a finished download THROUGH THE TRAMPOLINE, not the engine.
+     *
+     * The file's handler must land on the BROWSER's own task, so backing out
+     * of the viewer returns the user to the profile they were in. An
+     * app-context `FLAG_ACTIVITY_NEW_TASK` start -- what the engine did
+     * alone -- puts the handler in its own task, and backing out of THAT
+     * lands on the launcher: the user is kicked out of the app after
+     * finishing a download ("keluar profile"). The trampoline runs in the
+     * browser's task, opens the handler WITHOUT the new-task flag from an
+     * activity context, and finishes once the handler is stacked, so the
+     * viewer sits directly on top of the browser the user came from.
+     */
+    fun openDownload(id: Long) = launchFileAction(id, DownloadOpenTrampolineActivity.ACTION_OPEN)
+    fun shareDownload(id: Long) = launchFileAction(id, DownloadOpenTrampolineActivity.ACTION_SHARE)
+
+    private fun launchFileAction(id: Long, action: String) {
+        val intent = Intent(getApplication(), DownloadOpenTrampolineActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(DownloadOpenTrampolineActivity.EXTRA_ID, id)
+            .putExtra(DownloadOpenTrampolineActivity.EXTRA_ACTION, action)
+        runCatching { getApplication<Application>().startActivity(intent) }
+    }
 
     // ---------- Shields & site settings ----------
 

@@ -9,63 +9,115 @@ package com.roombrowser.engine.webview
  * runs it only agree by inspection, so the agreement is pinned in a unit test
  * rather than left to whoever edits the string next.
  *
- * WHAT THE SCRIPT PROMISES. It fetches [forUrl]'s url as a BLOB -- never
- * `r.arrayBuffer()`, which materialised the whole payload in the page's heap
- * before the first byte crossed the bridge and OOM-killed small devices on
- * real exports -- and it ANNOUNCES the read before transferring anything:
- * `window.<interface>.begin(id, size, name)` must return true first, which is
- * how a file over the native cap is refused before a single byte moves. It
- * then calls `window.<interface>.chunk(id, seq, base64, last, error, name)`
- * once per window, in ascending `seq` from 0, ending with `last = true` --
- * either on the empty final call or on the error call. Each window is
- * `blob.slice(start, end).arrayBuffer()`, bounded to [SLICE_BYTES] in page
- * memory at a time, joined in 0x8000-character runs before `btoa` because
- * `String.fromCharCode.apply` has an argument-count ceiling. It stops slicing
- * as soon as the native side returns false, which is how a refused or
- * abandoned read avoids base64-ing a file nobody will take.
+ * HOW THE BYTES ARE FOUND, in order (v1.0.231 — the field-reported failures
+ * were all in the finding, not the carrying):
+ *
+ *   1. THE LEDGER'S BLOB, directly. [DownloadLedger] wraps
+ *      `URL.createObjectURL` at document start, so the page that made this
+ *      blob still holds it. Reading it is an in-memory slice — no network
+ *      request, so no CSP can refuse it (a strict `connect-src` without
+ *      `blob:` killed the old fetch-first read on exactly the sites the user
+ *      reported). Same-origin iframes' ledgers are checked too, because the
+ *      blob may have been created inside one.
+ *   2. `fetch` — the original route. Still right for a blob whose creation
+ *      this script never saw (the ledger is off on a Google host, or the
+ *      page redefined `URL.createObjectURL` after the document-start wrap).
+ *   3. A `data:` URL's bytes are IN THE STRING. If fetch is refused, the URL
+ *      is decoded where it stands — base64 or percent — which is pure string
+ *      work no CSP governs.
+ *
+ * The name is the ledger's first (the anchor was clicked; the ledger recorded
+ * its `download` attribute at click time even though dynamic exporters
+ * remove the anchor a moment later), the DOM scan second, empty last.
+ *
+ * WHAT THE SCRIPT PROMISES. It ANNOUNCES the read before transferring
+ * anything: `window.<interface>.begin(id, size, name)` must return true
+ * first, which is how a file over the native cap is refused before a single
+ * byte moves. It then calls `window.<interface>.chunk(id, seq, base64, last,
+ * error, name)` once per window, in ascending `seq` from 0, ending with
+ * `last = true` — either on the empty final call or on the error call. Each
+ * window is `blob.slice(start, end).arrayBuffer()`, bounded to [SLICE_BYTES]
+ * in page memory at a time, joined in 0x8000-character runs before `btoa`
+ * because `String.fromCharCode.apply` has an argument-count ceiling. It stops
+ * slicing as soon as the native side returns false, which is how a refused
+ * or abandoned read avoids base64-ing a file nobody will take.
  */
 internal object BlobReaderScript {
 
     /** Slice size, small enough that one base64 string stays cheap. */
     private const val SLICE_BYTES = 256 * 1024
 
-    /**
-     * `fetch` rather than XHR: it resolves a `blob:` and a `data:` URL alike,
-     * and it is the same origin as the document, which is what makes the blob
-     * addressable at all.
-     *
-     * The filename comes from the anchor's `download` attribute, which is the
-     * only place a page ever states one for a blob — the URL itself names a
-     * UUID.
-     */
     fun forUrl(id: String, url: String): String = """
         (function () {
           var ID = ${stringLiteral(id)};
           var URL_ = ${stringLiteral(url)};
           var SLICE = $SLICE_BYTES;
+          function ledgers() {
+            var found = [];
+            try { if (window.${DownloadLedger.GLOBAL}) found.push(window.${DownloadLedger.GLOBAL}); } catch (e) {}
+            try {
+              var frames = document.querySelectorAll('iframe');
+              for (var i = 0; i < frames.length; i++) {
+                try {
+                  var w = frames[i].contentWindow;
+                  if (w && w.${DownloadLedger.GLOBAL}) found.push(w.${DownloadLedger.GLOBAL});
+                } catch (e) {}
+              }
+            } catch (e) {}
+            return found;
+          }
           function hint() {
+            var ledgers_ = ledgers();
+            for (var i = 0; i < ledgers_.length; i++) {
+              try {
+                var names = ledgers_[i].names;
+                if (names && names[URL_]) return names[URL_];
+              } catch (e) {}
+            }
             try {
               var links = document.querySelectorAll('a[download]');
-              for (var i = 0; i < links.length; i++) {
-                if (links[i].href === URL_) return links[i].getAttribute('download') || '';
+              for (var j = 0; j < links.length; j++) {
+                if (links[j].href === URL_) return links[j].getAttribute('download') || '';
               }
             } catch (e) {}
             return '';
           }
+          function directBlob() {
+            var ledgers_ = ledgers();
+            for (var i = 0; i < ledgers_.length; i++) {
+              try {
+                var blobs = ledgers_[i].blobs;
+                if (blobs && blobs[URL_]) return blobs[URL_];
+              } catch (e) {}
+            }
+            return null;
+          }
+          function decodeDataUrl() {
+            var comma = URL_.indexOf(',');
+            var meta = URL_.substring(5, comma);
+            var payload = URL_.substring(comma + 1);
+            var bytes;
+            if (/;base64$/i.test(meta)) {
+              var bin = atob(payload);
+              bytes = new Uint8Array(bin.length);
+              for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            } else {
+              var text = decodeURIComponent(payload);
+              bytes = new Uint8Array(text.length);
+              for (var j = 0; j < text.length; j++) bytes[j] = text.charCodeAt(j) & 0xff;
+            }
+            return new Blob([bytes]);
+          }
           var name = hint();
-          var iface = window.${WebViewBlobDownloads.INTERFACE};
-          fetch(URL_).then(function (r) { return r.blob(); }).then(function (blob) {
-            // The begin handshake: the native side learns the size here and
-            // may refuse before a single byte crosses the bridge. A missing
-            // begin half is reported through the normal error channel rather
-            // than left hanging.
-            if (!iface || typeof iface.begin !== 'function') {
+          function transfer(blob) {
+            if (!window.${WebViewBlobDownloads.INTERFACE} ||
+                typeof window.${WebViewBlobDownloads.INTERFACE}.begin !== 'function') {
               window.${WebViewBlobDownloads.INTERFACE}.chunk(
                 ID, 0, '', true, 'the page could not start the transfer', name
               );
               return;
             }
-            if (!iface.begin(ID, blob.size, name)) return;
+            if (!window.${WebViewBlobDownloads.INTERFACE}.begin(ID, blob.size, name)) return;
             var seq = 0;
             function send() {
               var start = seq * SLICE;
@@ -77,8 +129,8 @@ internal object BlobReaderScript {
               slice.arrayBuffer().then(function (buf) {
                 var bytes = new Uint8Array(buf);
                 var bin = '';
-                for (var i = 0; i < bytes.length; i += 0x8000) {
-                  bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+                for (var k = 0; k < bytes.length; k += 0x8000) {
+                  bin += String.fromCharCode.apply(null, bytes.subarray(k, k + 0x8000));
                 }
                 var keep = window.${WebViewBlobDownloads.INTERFACE}.chunk(
                   ID, seq, btoa(bin), false, '', name
@@ -92,7 +144,16 @@ internal object BlobReaderScript {
               });
             }
             send();
-          }).catch(function (e) {
+          }
+          var direct = directBlob();
+          if (direct) {
+            transfer(direct);
+            return;
+          }
+          fetch(URL_).then(function (r) { return r.blob(); }).then(transfer).catch(function (e) {
+            if (/^data:/i.test(URL_)) {
+              try { transfer(decodeDataUrl()); return; } catch (e2) {}
+            }
             window.${WebViewBlobDownloads.INTERFACE}.chunk(
               ID, 0, '', true, String((e && e.message) || e), name
             );

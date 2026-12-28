@@ -63,6 +63,16 @@ class BlobDownloadE2eTest {
         server.enqueue(
             MockResponse()
                 .setHeader("Content-Type", "text/html; charset=utf-8")
+                // The strict-CSP page a real export site runs: a read that
+                // needs fetch(blob:...) dies here ("connect-src 'self'"
+                // does not cover a blob URL), so the read has to come from
+                // the ledger's copy of the blob itself. `script-src
+                // 'unsafe-inline'` is the test page's own bootstrap, not a
+                // hole in the policy under test.
+                .setHeader(
+                    "Content-Security-Policy",
+                    "default-src 'self'; connect-src 'self'; script-src 'self' 'unsafe-inline'"
+                )
                 .setBody(page())
         )
         server.start()
@@ -156,8 +166,16 @@ class BlobDownloadE2eTest {
 
     /**
      * The page under test: builds a blob larger than one slice, publishes its
-     * URL for the test to read, and hangs an anchor with the name on it — the
-     * anchor being the only place a page ever states a filename for a blob.
+     * URL for the test to read, and — exactly the way real export buttons
+     * work — CLICKS the download anchor and REMOVES it, in the same breath.
+     *
+     * The click is what makes this test the ledger's: at read time the DOM
+     * scan finds no anchor (it is gone), so the filename can only come from
+     * the name the click-time ledger recorded. On the pre-ledger build this
+     * page's download came back nameless and the file landed as
+     * `download-<millis>` -- the field report this pins. The click fires the
+     * engine's download listener too, which no one answers here: harmless,
+     * the read below is what the app would have done.
      */
     private fun page(): String = """
         <!DOCTYPE html>
@@ -174,6 +192,8 @@ class BlobDownloadE2eTest {
           a.href = window.__blobUrl;
           a.download = '$fileName';
           document.body.appendChild(a);
+          a.click();
+          a.remove();
         </script>
         </body></html>
     """.trimIndent()

@@ -55,6 +55,21 @@ const WEBVIEW_SESSION_KT = path.join(
 const PULL_TO_REFRESH_GUARD_KT = path.join(
     ANDROID,
     'engine/src/main/kotlin/com/roombrowser/engine/webview/PullToRefreshGuard.kt');
+const DATE_TIME_PICKER_SCRIPT_KT = path.join(
+    ANDROID,
+    'engine/src/main/kotlin/com/roombrowser/engine/webview/DateTimePickerScript.kt');
+const DOWNLOAD_LEDGER_KT = path.join(
+    ANDROID,
+    'engine/src/main/kotlin/com/roombrowser/engine/webview/DownloadLedger.kt');
+const BLOB_READER_SCRIPT_KT = path.join(
+    ANDROID,
+    'engine/src/main/kotlin/com/roombrowser/engine/webview/BlobReaderScript.kt');
+const DOWNLOAD_ENGINE_KT = path.join(
+    ANDROID,
+    'app/src/main/kotlin/com/roombrowser/browser/engine/DownloadEngine.kt');
+const TRAMPOLINE_KT = path.join(
+    ANDROID,
+    'app/src/main/kotlin/com/roombrowser/browser/engine/DownloadOpenTrampolineActivity.kt');
 const BROWSER_CONTENT_KT = path.join(
     ANDROID,
     'app/src/main/kotlin/com/roombrowser/browser/ui/BrowserContent.kt');
@@ -472,6 +487,84 @@ if (IS_WEBVIEW) {
         check(
             guardKt.indexOf('SignInHostGuard.wrap') === -1,
             'the PTR guard is not host-scoped: it pins Google pages too');
+    });
+
+    fixture('webview-date-time-picker-bridged', function () {
+        const session = stripKotlinComments(read(WEBVIEW_SESSION_KT));
+        // The engine cannot show Chromium's date dialog (its WebViews hold
+        // no window a dialog can attach to), so the tap is bridged to the
+        // app: the page-side script reports the activation, the app shows
+        // a native picker. All three halves must be wired or a date field
+        // is a field that does nothing when tapped.
+        matches(
+            session,
+            /addJavascriptInterface\(datePickerBridge, DateTimePickerScript\.INTERFACE\)/,
+            'the date pick bridge is registered as a page interface');
+        matches(
+            session,
+            /installDatePickerScript\(\)/,
+            'the activation script is installed at document start');
+        matches(
+            session,
+            /onDateTimePickRequest\(/,
+            'the activation reaches the app layer through the facade');
+        const script = stripKotlinComments(read(DATE_TIME_PICKER_SCRIPT_KT));
+        matches(
+            script,
+            /t === 'date' \|\| t === 'time' \|\| t === 'month' \|\| t === 'datetime-local'/,
+            'the four dialog-servable input types are answered');
+        matches(
+            script,
+            /desc\.set\.call\(field, value\)/,
+            'the answer is written through the prototype value setter');
+        matches(
+            script,
+            /new Event\('input', \{ bubbles: true \}\)/,
+            'the answer fires the input event pages listen for');
+    });
+
+    fixture('webview-download-ledger', function () {
+        const session = stripKotlinComments(read(WEBVIEW_SESSION_KT));
+        matches(
+            session,
+            /installDownloadLedger\(\)/,
+            'the download ledger is installed at document start');
+        const ledger = stripKotlinComments(read(DOWNLOAD_LEDGER_KT));
+        matches(
+            ledger,
+            /URL\.createObjectURL = function \(obj\) \{/,
+            'the ledger wraps createObjectURL and keeps the blob itself');
+        matches(
+            ledger,
+            /origCreate\.call\(URL, obj\)/,
+            'the wrap calls straight through to the original');
+        matches(
+            ledger,
+            /closest\('a\[download\]'\)/,
+            'the anchor name is captured at click time');
+        // THE READ: the ledger's copy first, fetch only as the fallback --
+        // fetch(blob:) is what a strict connect-src refuses.
+        const reader = stripKotlinComments(read(BLOB_READER_SCRIPT_KT));
+        const ledgerAt = reader.indexOf('blobs[URL_]');
+        const fetchAt = reader.indexOf('fetch(URL_)');
+        check(
+            ledgerAt !== -1 && fetchAt !== -1 && ledgerAt < fetchAt,
+            'the reader takes the ledger blob before any fetch');
+        check(
+            reader.indexOf('atob(payload)') !== -1,
+            'a data: URL decodes itself when fetch is refused');
+        // THE EXIT-PROFILE FIX: the file handler stacks on the browser's
+        // task (activity context, no new-task flag), so backing out of the
+        // viewer returns to the profile. The trampoline passes itself.
+        const engine = stripKotlinComments(read(DOWNLOAD_ENGINE_KT));
+        check(
+            engine.indexOf('Intent.FLAG_ACTIVITY_NEW_TASK or') === -1 &&
+                /activity\.startActivity\(launch\)/.test(engine),
+            'the file handler starts on the activity, not a new task');
+        const trampoline = stripKotlinComments(read(TRAMPOLINE_KT));
+        check(
+            trampoline.indexOf('engine.open(id, this)') !== -1,
+            'the trampoline hands the engine its own activity');
     });
 
     fixture('webview-render-process-recovery', function () {

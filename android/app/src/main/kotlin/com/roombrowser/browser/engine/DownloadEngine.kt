@@ -945,47 +945,93 @@ class DownloadEngine(
         }
     }
 
-    fun open(id: Long) {
+    /**
+     * Open a finished download's file.
+     *
+     * [from] is the ACTIVITY the launch should stack on when there is one
+     * ([DownloadOpenTrampolineActivity] always passes itself): a handler
+     * started WITHOUT `FLAG_ACTIVITY_NEW_TASK` from an activity context
+     * lands on that activity's task, and backing out of the viewer returns
+     * the user to the browser -- which is what "open my file" has to mean.
+     * The engine-context fallback keeps the old new-task start for callers
+     * with no activity (the legacy broadcast route). [onDone] runs on the
+     * main thread once the launch has been attempted, so the trampoline can
+     * finish only after the handler is stacked -- finishing first would
+     * leave the launch posting from a dead activity context.
+     */
+    fun open(id: Long, from: Context? = null, onDone: () -> Unit = {}) {
         scope.launch {
-            val dl = repo.download(id) ?: return@launch
-            if (dl.status != DownloadStatus.COMPLETED.name) return@launch
-            val uri = shareableUri(dl.destination)
-            // DIRECT, not a chooser: a completed download's notification and
-            // its "Open" button mean "show me the file", and a chooser over
-            // every handler on the device answers a question nobody asked —
-            // Chrome opens the file's own handler and so does this. The
-            // chooser only appears when nothing on the device can open the
-            // type, which is the one time the choice is real. open() now runs
-            // from DownloadOpenTrampolineActivity (a foreground activity), so
-            // this startActivity is a legal launch, not the background start
-            // the old broadcast route was refused.
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, dl.mimeType)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                val dl = repo.download(id) ?: return@launch
+                if (dl.status != DownloadStatus.COMPLETED.name) return@launch
+                val uri = shareableUri(dl.destination)
+                // DIRECT, not a chooser: a completed download's notification and
+                // its "Open" button mean "show me the file", and a chooser over
+                // every handler on the device answers a question nobody asked —
+                // Chrome opens the file's own handler and so does this. The
+                // chooser only appears when nothing on the device can open the
+                // type, which is the one time the choice is real. open() now runs
+                // from DownloadOpenTrampolineActivity (a foreground activity), so
+                // this startActivity is a legal launch, not the background start
+                // the old broadcast route was refused.
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, dl.mimeType)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val resolved = context.packageManager.queryIntentActivities(intent, 0)
+                val launch = if (resolved.isEmpty()) {
+                    Intent.createChooser(intent, dl.fileName)
+                } else {
+                    intent
+                }
+                startActivityStacked(launch, from)
+            } finally {
+                withContext(Dispatchers.Main) { onDone() }
             }
-            val resolved = context.packageManager.queryIntentActivities(intent, 0)
-            val launch = if (resolved.isEmpty()) {
-                Intent.createChooser(intent, dl.fileName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            } else {
-                intent
-            }
-            runCatching { context.startActivity(launch) }
         }
     }
 
-    fun share(id: Long) {
+    /**
+     * Share a finished download. A share's chooser IS the point, so it stays
+     * a chooser; [from] and [onDone] carry the same contract as [open].
+     */
+    fun share(id: Long, from: Context? = null, onDone: () -> Unit = {}) {
         scope.launch {
-            val dl = repo.download(id) ?: return@launch
-            if (dl.status != DownloadStatus.COMPLETED.name) return@launch
-            val uri = shareableUri(dl.destination)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = dl.mimeType
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                val dl = repo.download(id) ?: return@launch
+                if (dl.status != DownloadStatus.COMPLETED.name) return@launch
+                val uri = shareableUri(dl.destination)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = dl.mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivityStacked(Intent.createChooser(intent, "Share"), from)
+            } finally {
+                withContext(Dispatchers.Main) { onDone() }
             }
-            // A share is the one action whose chooser IS the point, so it
-            // stays. Runs from the trampoline, so the launch is legal.
-            runCatching { context.startActivity(Intent.createChooser(intent, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+    }
+
+    /**
+     * [launch] on the activity [from] named -- no `FLAG_ACTIVITY_NEW_TASK`,
+     * so the target stacks on the caller's task and BACK returns to the
+     * browser. Without an activity the engine context has no choice but the
+     * new-task start, which is the start that used to leave the user on the
+     * launcher after they closed the viewer.
+     */
+    private suspend fun startActivityStacked(launch: Intent, from: Context?) {
+        val activity = from as? android.app.Activity
+        withContext(Dispatchers.Main) {
+            runCatching {
+                if (activity != null && !activity.isFinishing) {
+                    activity.startActivity(launch)
+                } else {
+                    context.startActivity(
+                        Intent(launch).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
         }
     }
 
