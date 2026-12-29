@@ -2555,6 +2555,9 @@ internal class WebViewEngineSession(
     private val datePickerBridge = object {
         @android.webkit.JavascriptInterface
         fun pick(token: String, type: String, value: String, min: String, max: String) {
+            // RoomPickers breadcrumbs: the e2e logcat carries them, so a
+            // dialog that never appears says WHICH half dropped the call.
+            android.util.Log.d("RoomPickers", "pick type=$type value=$value")
             runOnMain {
                 if (closed) return@runOnMain
                 // A second activation supersedes the first: the old field is
@@ -2584,6 +2587,7 @@ internal class WebViewEngineSession(
          */
         @android.webkit.JavascriptInterface
         fun pickSelect(token: String, multiple: Boolean, value: String, options: String) {
+            android.util.Log.d("RoomPickers", "pickSelect multiple=$multiple")
             runOnMain {
                 if (closed) return@runOnMain
                 pendingDateTimePickToken?.let { deliverDateTimePick(it, null) }

@@ -76,31 +76,52 @@ class FieldPickersE2eTest {
         server.shutdown()
     }
 
+    /** The select variants' field HTML — a select's value is options, not a
+     * string, so these carry the whole field instead of a type/value pair. */
+    private val singleSelect = """
+        <select id="f">
+          <option value="1">S-ONE</option>
+          <option value="2" selected>S-TWO</option>
+          <option value="3">S-THREE</option>
+        </select>
+    """.trimIndent()
+
+    private val multiSelect = """
+        <select id="f" multiple>
+          <option value="1">M-ONE</option>
+          <option value="2" selected>M-TWO</option>
+          <option value="3">M-THREE</option>
+        </select>
+    """.trimIndent()
+
+    /**
+     * The color variant's field — a GIANT DIV carrying the input. The CI
+     * emulator's WebView 83 renders a color input far smaller than its CSS
+     * box (the other field types fill theirs), so the fixed mid-screen tap
+     * can land on empty body. The div forwards its taps to the field with a
+     * guarded `f.click()` — the activation listener catches synthetic
+     * clicks exactly like real ones — and skips the forward when the tap
+     * already landed on the field itself, which would only double-fire.
+     */
+    private val colorField = """
+        <div id="wrap" onclick="var f = document.getElementById('f'); if (event.target !== f) f.click();"
+             style="position:absolute; left:0; top:0; width:100%; height:55%; border:4px solid #888;">
+          <input id="f" type="color" value="#336699"
+                 style="position:absolute; left:0; top:0; width:100%; height:100%; font-size:28px;">
+        </div>
+    """.trimIndent()
+
     /** The tap target per variant: the input's HTML type and its preset
-     * value — fixtures, so the dialogs are deterministic. The two select
-     * variants carry their field HTML instead (their value is options,
-     * not a string). */
+     * value — fixtures, so the dialogs are deterministic. */
     private val fields = mapOf(
         "date" to ("date" to "2026-03-09"),
         "month" to ("month" to "2026-07"),
         "week" to ("week" to "2026-W23"),
         "time" to ("time" to "09:05"),
         "datetime" to ("datetime-local" to "2026-03-09T09:05"),
-        "color" to ("color" to "#336699"),
-        "select" to (
-            """<select id="f">
-               <option value="1">S-ONE</option>
-               <option value="2" selected>S-TWO</option>
-               <option value="3">S-THREE</option>
-             </select>""" to ""
-            ),
-        "selectmulti" to (
-            """<select id="f" multiple>
-               <option value="1">M-ONE</option>
-               <option value="2" selected>M-TWO</option>
-               <option value="3">M-THREE</option>
-             </select>""" to ""
-            ),
+        "color" to (colorField to ""),
+        "select" to (singleSelect to ""),
+        "selectmulti" to (multiSelect to ""),
     )
 
     /**

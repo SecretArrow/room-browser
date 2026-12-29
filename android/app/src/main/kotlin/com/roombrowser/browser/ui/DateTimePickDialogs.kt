@@ -160,12 +160,19 @@ internal object DateTimePickDialogs {
             })
         }
 
-        val dialog = android.app.Dialog(activity)
-        dialog.setTitle("Pick a color")
         val root = android.widget.LinearLayout(activity).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(dp(20), dp(12), dp(20), dp(8))
         }
+        // The Builder, not a bare Dialog: every picker dialog this object
+        // shows that the e2e has proven on the CI emulator is an AlertDialog
+        // (the select list is the proof), and one color run came back with
+        // no OK on screen — the builder is the family the rest of this
+        // screen already trusts.
+        val dialog = android.app.AlertDialog.Builder(activity)
+            .setTitle("Pick a color")
+            .setView(root)
+            .create()
         root.addView(
             preview,
             android.widget.LinearLayout.LayoutParams(
@@ -201,7 +208,7 @@ internal object DateTimePickDialogs {
         )
         root.addView(buttons)
         paint()
-        dialog.setContentView(root)
+        android.util.Log.d("RoomPickers", "color dialog up")
         dialog.setOnCancelListener { answer(null) }
         dialog.setOnDismissListener {
             if (active === dialog) active = null
