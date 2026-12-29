@@ -511,8 +511,20 @@ if (IS_WEBVIEW) {
         const script = stripKotlinComments(read(DATE_TIME_PICKER_SCRIPT_KT));
         matches(
             script,
-            /t === 'date' \|\| t === 'time' \|\| t === 'month' \|\| t === 'datetime-local'/,
-            'the four dialog-servable input types are answered');
+            /t === 'date' \|\| t === 'time' \|\| t === 'month' \|\| t === 'week' \|\|/,
+            'the six dialog-servable input types are answered — week and color joined the family in v1.0.232');
+        matches(
+            script,
+            /t === 'datetime-local' \|\| t === 'color'/,
+            'the six dialog-servable input types are answered — week and color joined the family in v1.0.232');
+        matches(
+            script,
+            /e\.composedPath && e\.composedPath\(\)\[0\]/,
+            'a click inside a shadow DOM names the field, not its host element');
+        matches(
+            script,
+            /proto\.showPicker = function \(\)/,
+            'showPicker() is routed into the bridge for the six types');
         matches(
             script,
             /desc\.set\.call\(field, value\)/,
@@ -521,6 +533,40 @@ if (IS_WEBVIEW) {
             script,
             /new Event\('input', \{ bubbles: true \}\)/,
             'the answer fires the input event pages listen for');
+        matches(
+            session,
+            /fun pickSelect\(/,
+            'the dropdown bridge is registered as a page interface');
+        matches(
+            script,
+            /function activateSelect\(el\)/,
+            'a select dropdown is bridged with its own options inventory');
+        matches(
+            session,
+            /onSelectPickRequest\(/,
+            'the dropdown activation reaches the app layer through the facade');
+    });
+
+    fixture('webview-js-dialogs-bridged', function () {
+        // alert()/confirm()/prompt() and the date fields share one death:
+        // Chromium's JS modal is an Android dialog that needs the WebView
+        // host's window, and this engine's WebViews hold none — so every
+        // alert a page raised was a silent nothing that left its script
+        // blocked. The bridge routes the three flavors out to the app,
+        // which owns an activity and a window to hang its own dialog from.
+        const session = stripKotlinComments(read(WEBVIEW_SESSION_KT));
+        matches(
+            session,
+            /override fun onJsAlert\(/,
+            'alert() is bridged out of the windowless engine');
+        matches(
+            session,
+            /override fun onJsConfirm\(/,
+            'confirm() is bridged out of the windowless engine');
+        matches(
+            session,
+            /override fun onJsPrompt\(/,
+            'prompt() is bridged out of the windowless engine');
     });
 
     fixture('webview-download-ledger', function () {
