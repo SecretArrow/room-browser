@@ -149,7 +149,16 @@ internal object DateTimePickerScript {
           break;
         }
       }
-      if (!activateSelect(target)) activate(target);
+      // When THIS bridge takes the activation, the click's default action —
+      // Chromium's own picker — must not also run. On a windowless WebView
+      // that is not merely a dead dialog: a color field's own picker
+      // SEGFAULTS the whole app in libwebviewchromium (proven on the CI
+      // emulator, WebView 83, with the tapped color sitting in a register
+      // of the crash dump). preventDefault keeps the page's own listeners
+      // (this is capture phase, not stopPropagation) and hands the
+      // activation to the app's dialog alone.
+      var took = activateSelect(target) || activate(target);
+      if (took) e.preventDefault();
     } catch (err) {}
   }, true);
   try {

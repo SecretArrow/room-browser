@@ -523,6 +523,10 @@ if (IS_WEBVIEW) {
             'the composed path is walked — a shadow-tree click (a web component host, a color field\'s own swatch) still names the field');
         matches(
             script,
+            /if \(took\) e\.preventDefault\(\);/,
+            'a taken activation cancels the click\'s default — Chromium\'s own color picker segfaults the whole app here');
+        matches(
+            script,
             /proto\.showPicker = function \(\)/,
             'showPicker() is routed into the bridge for the six types');
         matches(

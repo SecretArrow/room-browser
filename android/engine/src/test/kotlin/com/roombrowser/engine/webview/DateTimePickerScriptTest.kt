@@ -47,6 +47,18 @@ class DateTimePickerScriptTest {
     }
 
     @Test
+    fun a_taken_activation_cancels_the_clicks_own_default_action() {
+        // Chromium's own picker must not also run when this bridge serves
+        // the tap. On a windowless WebView a color field's own picker does
+        // not die silently — it SEGFAULTS the whole app inside
+        // libwebviewchromium (the CI e2e caught it, with the tapped color
+        // in a register of the crash dump). Capture-phase preventDefault
+        // cancels only the default; the page's own listeners still run.
+        assertThat(script).contains("var took = activateSelect(target) || activate(target);")
+        assertThat(script).contains("if (took) e.preventDefault();")
+    }
+
+    @Test
     fun showPicker_is_wrapped_into_the_bridge_for_the_six_types() {
         // Pages open fields from their own buttons via showPicker(), which
         // produces no click at all — so the prototype method itself routes
