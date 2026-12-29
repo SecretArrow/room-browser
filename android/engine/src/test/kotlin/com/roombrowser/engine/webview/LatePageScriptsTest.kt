@@ -18,7 +18,10 @@ import org.junit.Test
  */
 class LatePageScriptsTest {
 
-    private val wrapped = LatePageScripts.wrap("/*SCRIPT-BODY*/(function () { return 1; })();")
+    private val mark = "__rbDl"
+
+    private val wrapped =
+        LatePageScripts.wrap("/*SCRIPT-BODY*/(function () { return 1; })();", mark)
 
     @Test
     fun the_script_travels_as_an_escaped_literal() {
@@ -46,6 +49,18 @@ class LatePageScriptsTest {
     }
 
     @Test
+    fun the_wrapper_answers_with_the_installed_mark() {
+        // The IIFE ends by returning String(!!window[mark]) — the one bit a
+        // log line can carry: "true" means the script is in force in this
+        // frame, "false" means it is not, and the guard itself (not the
+        // wrapper) is what flips it. The mark travels ESCAPED like any
+        // other literal.
+        assertThat(wrapped).contains(
+            "try { return String(!!window[\"__rbDl\"]); } catch (e5) { return 'mark-threw'; }"
+        )
+    }
+
+    @Test
     fun the_wrapper_is_an_iife_that_leaves_no_globals_behind() {
         // The only binding it creates is local to the wrapper; the page
         // world sees the wrapped script's own globals and nothing else.
@@ -61,7 +76,7 @@ class LatePageScriptsTest {
         // Raw strings on BOTH sides so the expected form is the characters
         // themselves rather than a second escaping to disagree with.
         val hostile = """var a = "he said \"hi\"";""" + "\n" + """var b = 'line2';"""
-        val wrappedHostile = LatePageScripts.wrap(hostile)
+        val wrappedHostile = LatePageScripts.wrap(hostile, mark)
         val expectedLiteral = """"var a = \"he said \\\"hi\\\"\";\nvar b = 'line2';""""
         assertThat(wrappedHostile).contains(expectedLiteral)
     }

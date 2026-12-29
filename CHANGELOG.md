@@ -355,6 +355,8 @@ Layar probe identitas kini menilai request yang benar-benar dikirim engine (dise
 - fix(browser): four field-reported download/date bugs — exit-from-profile on open, dead date inputs, download-<millis> names, CSP-blocked blob reads
 - style: blank line between deleteDownload and the trampoline route's comment (CI caught it)
 - fix(engine): the ledger and the date picker reach providers before WebView 105 too — the document-start-only install kept all four fixes off every older WebView (the CI emulator's 83 among them), which is also what had turned the blob e2e red and, with it, blocked the fixes from ever shipping; the same script texts now also inject at the first progress tick, the commit and the finish, and the e2e exports from a click-time blob exactly the way the field reports' sites do
+- test(e2e): the blob suite runs both scenarios on ONE session — the per-method WebView churn is the exact shape WebView 83's child-process launcher mishandles (the second session's renderer never connected, its page never loaded), and the late injections now log the installed mark per page for the next diagnosis
+- test(e2e): a reachable engine counts as up on the ERROR surface too — a restored dead localhost tab boots the engine into "Site Unreachable", and the old homepage-or-omnibox acceptance read that healthy engine as down (CI 52444879111)
 
 ## Catatan: tag di luar garis sejarah edisi ini
 

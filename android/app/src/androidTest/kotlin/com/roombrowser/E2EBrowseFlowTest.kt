@@ -116,11 +116,29 @@ class E2EBrowseFlowTest {
         false
     }
 
-    /** The engine UI is up when the omnibox placeholder or homepage shows. */
+    /**
+     * The engine UI is up when the omnibox placeholder, homepage — or ANY of
+     * the error surface's own texts — shows.
+     *
+     * THE ERROR SURFACE IS A REACHABLE ENGINE TOO. The engine restores the
+     * profile's LAST ACTIVE TAB on boot, and in a shared-emulator suite run
+     * that tab can be a dead `http://localhost:<port>/...` page a previous
+     * suite's MockWebServer served (CI run 52444879111: the restored tab was
+     * MacroPickE2eTest's `/pick`, its server long gone). The engine then
+     * boots perfectly — into the "Site Unreachable" error page, whose only
+     * texts are the error title/message and the "Try Again" button. An
+     * acceptance that demanded the homepage or omnibox placeholder read
+     * that healthy engine as DOWN and failed the suite twice on a state
+     * nothing in this test controls. "Try Again" is the error page's one
+     * marker shared by EVERY error variant, so it is the marker this check
+     * accepts — the Back-dialog contract the second method pins holds on
+     * any no-history surface, homepage or error page alike.
+     */
     private fun engineUiUp(timeoutMs: Long): Boolean =
         hasText("Search or type URL", timeoutMs)
             || hasText("Privacy Dashboard", 10_000)
             || hasText("trackers blocked", 5_000)
+            || hasText("Try Again", 5_000)
 
     /**
      * Full bootstrap: cold start -> first-run profile creation (or OPEN on

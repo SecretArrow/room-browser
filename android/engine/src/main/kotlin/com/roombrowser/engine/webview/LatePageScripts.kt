@@ -60,9 +60,17 @@ internal object LatePageScripts {
      * same-origin iframes. The script text becomes a JSON-style JS string
      * literal — [jsStringLiteral] — because `eval` takes a string, and the
      * whole frame walk is best-effort by design (every step guarded).
+     *
+     * [installedMark] is the global the script's own installed-guard sets
+     * (`__rbDl` for the ledger, `__rbDatePick` for the date picker): the
+     * wrapper ENDS by returning `String(!!window[mark])`, so an
+     * `evaluateJavascript` result of "true" means the script is in force in
+     * this frame and "false" means it is not — the one bit a log line can
+     * carry when a provider misbehaves and the page itself says nothing.
      */
-    fun wrap(script: String): String {
+    fun wrap(script: String, installedMark: String): String {
         val literal = jsStringLiteral(script)
+        val mark = jsStringLiteral(installedMark)
         return """
             (function () {
               var src = $literal;
@@ -76,6 +84,7 @@ internal object LatePageScripts {
                   } catch (e3) {}
                 }
               } catch (e4) {}
+              try { return String(!!window[$mark]); } catch (e5) { return 'mark-threw'; }
             })();
         """.trimIndent()
     }

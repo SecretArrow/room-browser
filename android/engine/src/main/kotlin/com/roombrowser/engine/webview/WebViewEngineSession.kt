@@ -260,14 +260,17 @@ internal class WebViewEngineSession(
     private fun injectEngineScriptsLate() {
         if (documentStartScriptsSupported || closed) return
         runCatching {
+            // The result is the wrapper's own answer about whether the
+            // script is in force ("true"/"false"), or "null" when the
+            // evaluation itself could not run — one log line per injection
+            // is the difference between diagnosing a provider and guessing
+            // at it (see LatePageScripts.wrap's [installedMark]).
             webView.evaluateJavascript(
-                LatePageScripts.wrap(SignInHostGuard.wrap(DownloadLedger.SCRIPT)),
-                null
-            )
+                LatePageScripts.wrap(SignInHostGuard.wrap(DownloadLedger.SCRIPT), DownloadLedger.GLOBAL)
+            ) { result -> Log.d(TAG, "late ledger: $result") }
             webView.evaluateJavascript(
-                LatePageScripts.wrap(SignInHostGuard.wrap(DateTimePickerScript.SCRIPT)),
-                null
-            )
+                LatePageScripts.wrap(SignInHostGuard.wrap(DateTimePickerScript.SCRIPT), "__rbDatePick")
+            ) { result -> Log.d(TAG, "late date picker: $result") }
         }
     }
 
@@ -2847,6 +2850,9 @@ internal class WebViewEngineSession(
     }
 
     private companion object {
+
+        /** The log tag for the pre-105 late-injection diagnostics. */
+        const val TAG = "RoomLateScripts"
 
         /**
          * Whether a page must wait for a user gesture before it may start

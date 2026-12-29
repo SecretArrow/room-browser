@@ -40,6 +40,18 @@ import java.util.concurrent.atomic.AtomicReference
  * The payload is deliberately larger than one slice, so the chunking is
  * exercised rather than assumed.
  *
+ * ONE METHOD ON PURPOSE. The class used to carry two methods, each with its
+ * own setUp/tearDown — two WebViews created and destroyed a few hundred
+ * milliseconds apart in the same process. On the CI emulator's WebView 83
+ * that churn is the exact shape the child-process launcher mishandles: the
+ * first session's renderer is killed mid-bind by the teardown while the
+ * second session's renderer never connects at all, so the second method's
+ * page never LOADS (no request ever reaches the server) and every
+ * page-script assertion times out against a document that does not exist.
+ * CI run 52444879111 pinned this: "ChildProcessConnection.start failed",
+ * then silence, then a 30 s timeout on `window.__rbDl`. ONE session for the
+ * whole class — both scenarios inside it — removes the churn entirely.
+ *
  * The engine runs in `:browser` for the app, but instrumentation runs in the
  * default process, so the session created here is a real WebView in THIS
  * process — the same posture [DevToolsProtocolSpikeE2eTest] takes.
@@ -111,14 +123,34 @@ class BlobDownloadE2eTest {
             fail(
                 "the download ledger never installed (neither as a document-start " +
                     "script nor as the pre-105 late injection), so a blob download " +
-                    "on this provider would lose its name and its bytes"
+                    "on this provider would lose its name and its bytes. " +
+                    "Page state: ${diagnostics()}"
             )
             return
         }
 
-        // The export button, clicked exactly the way the field report's sites
-        // work: the blob is CREATED at click time, the anchor is dynamic, and
-        // both are gone a moment later.
+        // ---- 1. A blob the page never created comes back as nothing -------
+        // (the reader's fetch fallback is CSP-refused on this page and the
+        // bogus URL is in no ledger: the only honest answer is null, and it
+        // must arrive FAST rather than ride the watchdog.)
+        val unreadableLatch = CountDownLatch(1)
+        val unreadable = AtomicReference<EngineDownloadStream?>(null)
+        s.openDownloadStream("blob:${server.url("/")}missing-object") {
+            unreadable.set(it)
+            unreadableLatch.countDown()
+        }
+        assertTrue(
+            "a bogus blob URL never answered — the read hung instead of refusing",
+            unreadableLatch.await(60, TimeUnit.SECONDS)
+        )
+        assertNull(
+            "a blob the page never created must come back as nothing, not as an empty file",
+            unreadable.get()
+        )
+
+        // ---- 2. The export button, the way the field report's sites work ---
+        // The blob is CREATED at click time, the anchor is dynamic, and both
+        // are gone a moment later.
         evalString(
             "(function () { document.getElementById('rb-export').click(); return 'clicked'; })()"
         )
@@ -127,7 +159,7 @@ class BlobDownloadE2eTest {
         if (blobUrl == null || !blobUrl.startsWith("blob:")) {
             fail(
                 "the page never produced a blob: URL (got '$blobUrl'), " +
-                    "so the read could not be attempted"
+                    "so the read could not be attempted. Page state: ${diagnostics()}"
             )
             return
         }
@@ -164,29 +196,6 @@ class BlobDownloadE2eTest {
         Unit
     }
 
-    @Test
-    fun a_blob_url_the_page_never_created_is_reported_as_unreadable() {
-        val s = session
-        if (s == null) {
-            fail("the engine created no session in this process")
-            return
-        }
-
-        val latch = CountDownLatch(1)
-        val body = AtomicReference<EngineDownloadStream?>(null)
-        s.openDownloadStream("blob:${server.url("/")}missing-object") {
-            body.set(it)
-            latch.countDown()
-        }
-        assertTrue("openDownloadStream never answered", latch.await(60, TimeUnit.SECONDS))
-
-        assertNull(
-            "a blob the page never created must come back as nothing, not as an empty file",
-            body.get()
-        )
-        Unit
-    }
-
     // ---- harness ----------------------------------------------------------
 
     /**
@@ -200,7 +209,7 @@ class BlobDownloadE2eTest {
      * Export), and it is the one a provider WITHOUT document-start scripts
      * can serve: the engine's late fallback injection lands before the
      * first user click, so the ledger's `URL.createObjectURL` wrap is in
-     * place by the time the button runs. A blob built at PARSE time is the
+     * place by the time the button runs. A blob built at PARSE TIME is the
      * one shape an old provider cannot capture — the wrap loses that race
      * by design — which is why this page deliberately does not build one.
      *
@@ -236,6 +245,32 @@ class BlobDownloadE2eTest {
         </script>
         </body></html>
     """.trimIndent()
+
+    /**
+     * A one-shot answer about the page's script state, for the failure
+     * message: what the document is, whether the ledger's and the date
+     * picker's marks exist, and whether the native bridges are visible.
+     * Read once, never retried — it is forensics, not an assertion.
+     */
+    private fun diagnostics(): String {
+        val probe = (
+            "(function () {" +
+                "return 'url=' + location.href +" +
+                " state=' + document.readyState +" +
+                " rbDl=' + typeof window.__rbDl +" +
+                " rbDate=' + typeof window.__rbDatePick +" +
+                " blob=' + typeof window.RoomBlob +" +
+                " date=' + typeof window.RoomDatePick;})()"
+            )
+        val latch = CountDownLatch(1)
+        val out = AtomicReference<String?>(null)
+        session?.evaluateJs(probe) { value ->
+            out.set(value)
+            latch.countDown()
+        }
+        latch.await(5, TimeUnit.SECONDS)
+        return out.get() ?: "unreachable"
+    }
 
     private fun newSession(): EngineSession? {
         val profileId = ensureBoundProfile() ?: return null
