@@ -112,9 +112,17 @@ internal object BlobReaderScript {
           function transfer(blob) {
             if (!window.${WebViewBlobDownloads.INTERFACE} ||
                 typeof window.${WebViewBlobDownloads.INTERFACE}.begin !== 'function') {
-              window.${WebViewBlobDownloads.INTERFACE}.chunk(
-                ID, 0, '', true, 'the page could not start the transfer', name
-              );
+              // Report through the error channel only when the channel
+              // itself is half-there: the original form dereferenced the
+              // very interface it had just declared absent, so the report
+              // itself threw, the rejection went unhandled, and the read
+              // died on the 120 s watchdog instead of immediately.
+              if (window.${WebViewBlobDownloads.INTERFACE} &&
+                  typeof window.${WebViewBlobDownloads.INTERFACE}.chunk === 'function') {
+                window.${WebViewBlobDownloads.INTERFACE}.chunk(
+                  ID, 0, '', true, 'the page could not start the transfer', name
+                );
+              }
               return;
             }
             if (!window.${WebViewBlobDownloads.INTERFACE}.begin(ID, blob.size, name)) return;

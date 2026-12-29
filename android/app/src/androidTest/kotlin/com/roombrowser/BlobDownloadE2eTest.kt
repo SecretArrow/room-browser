@@ -98,6 +98,31 @@ class BlobDownloadE2eTest {
             return
         }
 
+        // THE LEDGER FIRST, WHICHEVER WAY IT ARRIVED. On a modern provider
+        // it is a document-start script; on the CI emulator's WebView 83 the
+        // document-start API does not exist and the engine injects it late
+        // (first progress / commit / finish — see LatePageScripts). Export
+        // buttons run at click time, so both are in place long before this
+        // assertion — and waiting for the mark here is what makes the click
+        // below deterministic on BOTH providers instead of racing whichever
+        // of the two injection paths this device has.
+        val ledgerReady = evalString("window.__rbDl ? 'ledger' : null")
+        if (ledgerReady == null) {
+            fail(
+                "the download ledger never installed (neither as a document-start " +
+                    "script nor as the pre-105 late injection), so a blob download " +
+                    "on this provider would lose its name and its bytes"
+            )
+            return
+        }
+
+        // The export button, clicked exactly the way the field report's sites
+        // work: the blob is CREATED at click time, the anchor is dynamic, and
+        // both are gone a moment later.
+        evalString(
+            "(function () { document.getElementById('rb-export').click(); return 'clicked'; })()"
+        )
+
         val blobUrl = evalString("window.__blobUrl")
         if (blobUrl == null || !blobUrl.startsWith("blob:")) {
             fail(
@@ -165,14 +190,24 @@ class BlobDownloadE2eTest {
     // ---- harness ----------------------------------------------------------
 
     /**
-     * The page under test: builds a blob larger than one slice, publishes its
-     * URL for the test to read, and — exactly the way real export buttons
-     * work — CLICKS the download anchor and REMOVES it, in the same breath.
+     * The page under test: an export button that — exactly the way real
+     * export sites work — builds the blob, publishes its URL for the test to
+     * read, and CLICKS a dynamic download anchor it removes in the same
+     * breath, all AT CLICK TIME.
      *
-     * The click is what makes this test the ledger's: at read time the DOM
-     * scan finds no anchor (it is gone), so the filename can only come from
-     * the name the click-time ledger recorded. On the pre-ledger build this
-     * page's download came back nameless and the file landed as
+     * The click-timing is the point, twice over. It is the realistic shape
+     * (the field report's sites build the blob when the user presses
+     * Export), and it is the one a provider WITHOUT document-start scripts
+     * can serve: the engine's late fallback injection lands before the
+     * first user click, so the ledger's `URL.createObjectURL` wrap is in
+     * place by the time the button runs. A blob built at PARSE time is the
+     * one shape an old provider cannot capture — the wrap loses that race
+     * by design — which is why this page deliberately does not build one.
+     *
+     * The dynamic anchor is what makes this test the ledger's: at read time
+     * the DOM scan finds no anchor (it is gone), so the filename can only
+     * come from the name the click-time ledger recorded. On the pre-ledger
+     * build this page's download came back nameless and the file landed as
      * `download-<millis>` -- the field report this pins. The click fires the
      * engine's download listener too, which no one answers here: harmless,
      * the read below is what the app would have done.
@@ -181,19 +216,23 @@ class BlobDownloadE2eTest {
         <!DOCTYPE html>
         <html><body>
         <h1>ROOM-BLOB-DOWNLOAD-E2E</h1>
+        <button id="rb-export">Export</button>
         <script>
-          var N = $payloadBytes;
-          var bytes = new Uint8Array(N);
-          for (var i = 0; i < N; i++) bytes[i] = i % 251;
-          window.__blobUrl = URL.createObjectURL(
-            new Blob([bytes], { type: 'application/octet-stream' })
-          );
-          var a = document.createElement('a');
-          a.href = window.__blobUrl;
-          a.download = '$fileName';
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
+          window.__blobUrl = null;
+          document.getElementById('rb-export').addEventListener('click', function () {
+            var N = $payloadBytes;
+            var bytes = new Uint8Array(N);
+            for (var i = 0; i < N; i++) bytes[i] = i % 251;
+            window.__blobUrl = URL.createObjectURL(
+              new Blob([bytes], { type: 'application/octet-stream' })
+            );
+            var a = document.createElement('a');
+            a.href = window.__blobUrl;
+            a.download = '$fileName';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          });
         </script>
         </body></html>
     """.trimIndent()

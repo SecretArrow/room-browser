@@ -346,6 +346,16 @@ Layar probe identitas kini menilai request yang benar-benar dikirim engine (dise
 
 - fix(engine): pull-to-refresh removed entirely — the swipe-down that fired Chromium's built-in PTR from the middle of the screen is killed at both the view (OVER_SCROLL_NEVER) and the renderer (document-start overscroll-behavior-y:contain pin, self-healing across SPA head rewrites, unscoped from SignInHostGuard because a scroll-chaining declaration carries no identity signal); refresh belongs to the reload icon alone, and the e2e proves a middle-of-screen pull, a top-of-page pull and a bottom-of-page pull all leave the server hit counter untouched while the icon's reload still lands
 
+## v1.0.230 — 13 Desember 2026
+
+- fix(browser): pull-to-refresh is gone for real this time, and the v1.0.229 guard stopped slowing every page down
+
+## v1.0.231 — 29 Desember 2026
+
+- fix(browser): four field-reported download/date bugs — exit-from-profile on open, dead date inputs, download-<millis> names, CSP-blocked blob reads
+- style: blank line between deleteDownload and the trampoline route's comment (CI caught it)
+- fix(engine): the ledger and the date picker reach providers before WebView 105 too — the document-start-only install kept all four fixes off every older WebView (the CI emulator's 83 among them), which is also what had turned the blob e2e red and, with it, blocked the fixes from ever shipping; the same script texts now also inject at the first progress tick, the commit and the finish, and the e2e exports from a click-time blob exactly the way the field reports' sites do
+
 ## Catatan: tag di luar garis sejarah edisi ini
 
 97 tag (v1.0.85 s.d. v1.0.181)

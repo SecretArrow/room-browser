@@ -222,6 +222,56 @@ internal class WebViewEngineSession(
     private var pendingDateTimePickToken: String? = null
 
     /**
+     * Whether THIS provider can run document-start scripts at all.
+     *
+     * The installers below lean on `WebViewCompat.addDocumentStartJavaScript`
+     * and deliberately no-op when it is unsupported — but "no document-start"
+     * must not mean "no ledger and no date picker", or every provider before
+     * WebView 105 keeps the four field-reported bugs the scripts exist to
+     * fix. [injectEngineScriptsLate] is the fallback for that case, and this
+     * flag is what keeps the two paths from ever both running: lazy and
+     * cached because the answer is a property of the installed provider, not
+     * of the moment it is asked.
+     */
+    private val documentStartScriptsSupported: Boolean by lazy {
+        WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+    }
+
+    /**
+     * The pre-105 fallback half of the ledger and the date picker: the same
+     * script texts, injected late instead of at document start.
+     *
+     * WHY LATE IS ENOUGH FOR THE FIELD REPORTS. A blob download starts with
+     * the page BUILDING the blob at click time — the wrap of
+     * `URL.createObjectURL` only has to be in place before the user presses
+     * the button, and every point this fires (first progress, commit,
+     * finish) beats a human click by seconds. The same is true of the date
+     * script's click listener. What late injection genuinely cannot cover
+     * is a page that builds its blob AT PARSE TIME on an old provider — the
+     * wrap loses that race by design — and the reader's fetch fallback then
+     * answers for it or the page's CSP refuses. See [LatePageScripts] for
+     * the whole story.
+     *
+     * MAIN FRAME ONLY from the native side, with the wrap itself carrying
+     * the script into same-origin iframes. Client callbacks run on the
+     * main thread, which is what `evaluateJavascript` requires; `closed` is
+     * checked first because the call throws on a destroyed view.
+     */
+    private fun injectEngineScriptsLate() {
+        if (documentStartScriptsSupported || closed) return
+        runCatching {
+            webView.evaluateJavascript(
+                LatePageScripts.wrap(SignInHostGuard.wrap(DownloadLedger.SCRIPT)),
+                null
+            )
+            webView.evaluateJavascript(
+                LatePageScripts.wrap(SignInHostGuard.wrap(DateTimePickerScript.SCRIPT)),
+                null
+            )
+        }
+    }
+
+    /**
      * Whether the page-world console patch is currently forwarding. The patch
      * buffers from document start regardless, and this mirrors the inspector's
      * sink so a navigation can re-arm the new document.
@@ -1569,6 +1619,24 @@ internal class WebViewEngineSession(
          * and the navigation POLICY callback, which DOES receive the gesture
          * from the request, is where a caller must make that decision anyway.
          */
+        /**
+         * The second of the pre-105 fallback's injection points: the first
+         * frame of a new main document is visible, so the document's JS
+         * context certainly exists and — on a provider with no document-start
+         * scripts — the ledger and the date picker are still missing. The
+         * script's own installed-guard is the idempotence; on a provider that
+         * DOES run document-start scripts this member is a no-op via
+         * [injectEngineScriptsLate]'s feature check.
+         *
+         * Deliberately no page-visible behaviour of its own otherwise: the
+         * commit was already reported to the app through [currentUrl] by the
+         * navigation callbacks above, and this override exists for the
+         * fallback alone.
+         */
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            injectEngineScriptsLate()
+        }
+
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             CookieManager.getInstance().flush()
             mainFrameUrl = url
@@ -1703,6 +1771,12 @@ internal class WebViewEngineSession(
          * same url twice is idempotent.
          */
         override fun onPageFinished(view: WebView, url: String) {
+            // The last of the three fallback points (progress, commit,
+            // finish): a load that somehow reached here without the scripts
+            // landing picks them up now, and a page already carrying them
+            // ignores the call — the scripts' own installed-guards are the
+            // idempotence, not this client's bookkeeping.
+            injectEngineScriptsLate()
             CookieManager.getInstance().flush()
             mainFrameUrl = url
             currentUrl = url
@@ -1947,10 +2021,12 @@ internal class WebViewEngineSession(
          * Port of `RoomWebViewClient.onReceivedHttpAuthRequest`
          * (WebClients.kt:385-409).
          *
-         * An HTTP status error (`onReceivedHttpError`) and the first-frame
-         * signal (`onPageCommitVisible`) are deliberately absent: the app used
-         * both for its trace only, and the facade has no member for either.
-         * They are gaps in the facade, not in this port.
+         * An HTTP status error (`onReceivedHttpError`) is deliberately
+         * absent: the app used it for its trace only, and the facade has no
+         * member for it — a gap in the facade, not in this port. (The
+         * first-frame signal `onPageCommitVisible` IS overridden above, but
+         * for the engine's own pre-105 script fallback alone; the app's
+         * old trace use of it remains a facade gap.)
          *
          * The handler is single-shot and the app's `answered` guard is
          * reproduced inside the responder. `useHttpAuthUsernamePassword` is
@@ -1979,6 +2055,15 @@ internal class WebViewEngineSession(
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             currentProgress = newProgress
             listener?.onProgress(this@WebViewEngineSession, newProgress)
+            // The FIRST progress ticks are the earliest a new document's JS
+            // context exists, which makes this the earliest point the pre-105
+            // fallback can reach it. Every tick ≥ the floor re-injects: the
+            // scripts are self-guarding, so only the first call that lands
+            // does any work. No-op entirely on a provider with document-start
+            // scripts.
+            if (newProgress >= LatePageScripts.MIN_PROGRESS) {
+                injectEngineScriptsLate()
+            }
         }
 
         /**
