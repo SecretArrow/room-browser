@@ -37,10 +37,13 @@ class DateTimePickerScriptTest {
 
     @Test
     fun a_click_inside_a_shadow_tree_names_the_field_not_its_host() {
-        // A web component's click is retargeted to the HOST element, which
-        // is not an input — `e.target` alone leaves every date field inside a
-        // shadow DOM dead, so the composed path is read first.
-        assertThat(script).contains("e.composedPath && e.composedPath()[0]")
+        // A web component's click is retargeted to the HOST element, and a
+        // color field's own swatch lives in an INTERNAL shadow tree where
+        // path[0] is the swatch, not the input that owns it — so the
+        // composed path is WALKED for the first input or select, which
+        // covers both directions.
+        assertThat(script).contains("e.composedPath ? e.composedPath() : []")
+        assertThat(script).contains("n.tagName === 'INPUT' || n.tagName === 'SELECT'")
     }
 
     @Test

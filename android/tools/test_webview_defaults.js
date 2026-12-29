@@ -519,8 +519,8 @@ if (IS_WEBVIEW) {
             'the six dialog-servable input types are answered — week and color joined the family in v1.0.232');
         matches(
             script,
-            /e\.composedPath && e\.composedPath\(\)\[0\]/,
-            'a click inside a shadow DOM names the field, not its host element');
+            /e\.composedPath \? e\.composedPath\(\) : \[\]/,
+            'the composed path is walked — a shadow-tree click (a web component host, a color field\'s own swatch) still names the field');
         matches(
             script,
             /proto\.showPicker = function \(\)/,

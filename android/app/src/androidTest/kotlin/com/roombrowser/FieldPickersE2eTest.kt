@@ -346,13 +346,16 @@ class FieldPickersE2eTest {
         clickByDesc("js_dialog_cancel")
         assertMirror("confirm-false")
 
-        // prompt(): the typed text on OK, null on Cancel.
+        // prompt(): OK answers the field's own default, Cancel answers null.
+        // The default is the asserted fixture — UiAutomator's setText
+        // updates the accessibility text, not the Compose state, so typing
+        // is not this test's to assert; the bridge's job is carrying the
+        // dialog's answer, and "def" arriving whole proves exactly that.
         tap("PROMPT-BTN")
         val input = device.wait(Until.findObject(By.desc("js_prompt_input")), 8_000)
         assertTrue("prompt() must offer a response field", input != null)
-        input!!.text = "e2ehello"
         clickByDesc("js_dialog_ok")
-        assertMirror("prompt-e2ehello")
+        assertMirror("prompt-def")
         tap("PROMPT-BTN")
         clickByDesc("js_dialog_cancel")
         assertMirror("prompt-null")

@@ -36,12 +36,13 @@ package com.roombrowser.engine.webview
  *
  * HOW THE CLICK IS FOUND. A CAPTURE-phase listener at the document sees
  * every click before the page's own handlers run, so a page that redefines
- * its date widgets still cannot hide the activation. The target is read
- * from [composedPath] first, not `e.target`: a click inside a WEB
- * COMPONENT's shadow tree is retargeted to the HOST element, and the host
- * is not an `<input>` — `e.target` alone leaves every date field inside a
- * shadow DOM dead, while `composedPath()[0]` names the field itself.
- * Readonly and disabled fields are left alone — that is what they mean.
+ * its date widgets still cannot hide the activation. The target is the
+ * composed path's first INPUT or SELECT, not `e.target`: a click inside a
+ * WEB COMPONENT's shadow tree is retargeted to the HOST element, and a
+ * color field's own swatch lives in an INTERNAL shadow tree, where
+ * `composedPath()[0]` names the swatch, not the input that owns it. The
+ * walk handles both directions. Readonly and disabled fields are left
+ * alone — that is what they mean.
  *
  * `showPicker()`, TOO. Pages increasingly open these fields from their own
  * buttons via `HTMLInputElement.prototype.showPicker()` — which produces
@@ -134,7 +135,20 @@ internal object DateTimePickerScript {
   }
   document.addEventListener('click', function (e) {
     try {
-      var target = (e.composedPath && e.composedPath()[0]) || e.target;
+      // The composed path is WALKED for the first input or select, not just
+      // read at [0]: a color field's own swatch lives in an INTERNAL shadow
+      // tree, so path[0] is the swatch element and not the input that owns
+      // it — and a web component's click is retargeted the other way, to
+      // the host. The walk covers both.
+      var path = (e.composedPath ? e.composedPath() : []) || [];
+      var target = e.target;
+      for (var i = 0; i < path.length; i++) {
+        var n = path[i];
+        if (n && (n.tagName === 'INPUT' || n.tagName === 'SELECT')) {
+          target = n;
+          break;
+        }
+      }
       if (!activateSelect(target)) activate(target);
     } catch (err) {}
   }, true);
