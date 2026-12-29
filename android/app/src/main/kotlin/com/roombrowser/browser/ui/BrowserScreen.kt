@@ -187,6 +187,33 @@ fun BrowserScreen(
         }
     }
 
+    // The page's script dialogs — alert()/confirm()/prompt(). The same root
+    // cause as the date fields: Chromium's own modal needs a window the
+    // engine's WebViews never hold, so the engine settles the call only
+    // through the listener and THIS dialog is what the user sees. Unlike
+    // the pickers above it renders straight from state — dismissal is the
+    // answer arriving, so no launch guard is needed.
+    val jsDialog = viewModel.pendingJsDialog
+    if (jsDialog != null) {
+        JsAlertDialog(request = jsDialog) { ok, text ->
+            viewModel.answerJsDialog(ok, text)
+        }
+    }
+
+    // A page dropdown — Chromium's select popup is a dialog with the same
+    // windowless problem, so it shares the pickers' bridge and the pickers'
+    // launch guard: a recomposition must not re-show a dialog already up.
+    val selectPick = viewModel.pendingSelectPick
+    val shownSelectPick = remember { mutableStateOf<Any?>(null) }
+    LaunchedEffect(selectPick) {
+        val request = selectPick ?: return@LaunchedEffect
+        if (shownSelectPick.value === request) return@LaunchedEffect
+        shownSelectPick.value = request
+        DateTimePickDialogs.showSelect(activity, request) { answer ->
+            viewModel.answerSelectPick(answer)
+        }
+    }
+
     // Legacy (API 28) download storage. The ViewModel bumps the counter when
     // a download is enqueued without the permission this Android version
     // needs to save it; the system dialog itself is fired HERE, because only
@@ -957,6 +984,79 @@ private fun CirclePassphraseDialog(
         },
         dismissButton = {
             TextButton(onClick = onCancel) { Text("Cancel") }
+        }
+    )
+}
+
+/**
+ * The page's script-blocked dialogs: `alert()`, `confirm()`, `prompt()`.
+ *
+ * Chromium's own modal for these needs a window the engine's WebViews never
+ * hold (the tab strip keeps engines across activity recreation), so the call
+ * is bridged out and settled here. Every way out answers — OK, Cancel, an
+ * outside tap, system Back — because an unanswered call leaves the page's
+ * script waiting forever. The message is rendered as content, never the
+ * title: like an auth realm it is page-controlled text, and the title is
+ * kept to what the browser itself asserts.
+ */
+@Composable
+private fun JsAlertDialog(
+    request: BrowserViewModel.JsDialogRequest,
+    onAnswer: (Boolean, String?) -> Unit
+) {
+    var prompt by remember(request.nonce) { mutableStateOf(request.defaultValue) }
+    AlertDialog(
+        onDismissRequest = { onAnswer(false, null) },
+        title = {
+            Text(
+                when (request.kind) {
+                    BrowserViewModel.Kind.ALERT -> "From this page"
+                    BrowserViewModel.Kind.CONFIRM -> "Confirm"
+                    BrowserViewModel.Kind.PROMPT -> "This page asks"
+                }
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.imePadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(request.message, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    request.url,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (request.kind == BrowserViewModel.Kind.PROMPT) {
+                    OutlinedTextField(
+                        value = prompt,
+                        onValueChange = { prompt = it },
+                        singleLine = true,
+                        label = { Text("Response") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "js_prompt_input" }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onAnswer(true, if (request.kind == BrowserViewModel.Kind.PROMPT) prompt else null)
+                },
+                modifier = Modifier.semantics { contentDescription = "js_dialog_ok" }
+            ) { Text("OK") }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = { onAnswer(false, null) },
+                modifier = Modifier.semantics { contentDescription = "js_dialog_cancel" }
+            ) {
+                Text(if (request.kind == BrowserViewModel.Kind.ALERT) "Close" else "Cancel")
+            }
         }
     )
 }

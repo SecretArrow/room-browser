@@ -561,19 +561,19 @@ interface EngineSessionListener {
     }
 
     /**
-     * The page activated a date/time field the engine cannot serve with its
-     * own UI: the WebView edition's WebViews hold no window a dialog could
-     * attach to (they are created with the application context on purpose --
-     * they outlive activities), so the tap is bridged out and the HOST shows
-     * a native picker.
+     * The page activated a date/time/color field the engine cannot serve
+     * with its own UI: the WebView edition's WebViews hold no window a
+     * dialog could attach to (they are created with the application context
+     * on purpose -- they outlive activities), so the tap is bridged out and
+     * the HOST shows a native picker.
      *
-     * [type] is the input's own type string -- `date`, `time`, `month` or
-     * `datetime-local` -- and [value], [min] and [max] are the field's
-     * current value and bounds in that type's format, empty when the page
-     * left them unset. [respond] answers with the field's new value in the
-     * same format, or null when the user dismissed the picker; it is exactly
-     * once and main-threaded, and a superseding activation answers the
-     * previous request with null on its own.
+     * [type] is the input's own type string -- `date`, `time`, `month`,
+     * `week`, `datetime-local` or `color` -- and [value], [min] and [max]
+     * are the field's current value and bounds in that type's format, empty
+     * when the page left them unset. [respond] answers with the field's new
+     * value in the same format, or null when the user dismissed the picker;
+     * it is exactly once and main-threaded, and a superseding activation
+     * answers the previous request with null on its own.
      *
      * The default dismisses, for the same reason the file chooser's does: a
      * session with no UI must answer rather than leave the field waiting.
@@ -584,6 +584,90 @@ interface EngineSessionListener {
         value: String,
         min: String,
         max: String,
+        respond: (String?) -> Unit
+    ) {
+        respond(null)
+    }
+
+    /**
+     * The page called `alert()`. Chromium's own JS dialog is an Android
+     * dialog that needs the WebView host's window, and this engine's
+     * WebViews hold none (application context on purpose), so the tap was a
+     * silent nothing before v1.0.232 — the HOST shows the message.
+     *
+     * [respond] is exactly once and main-threaded; the Boolean is formally
+     * there to mirror [onJsConfirm]'s shape (an alert's buttons both close
+     * it), and `false` reads as dismissed.
+     *
+     * The default answers `false`: a session with no UI must not leave the
+     * page's script blocked on a dialog nobody will ever close.
+     */
+    fun onJsAlert(
+        session: EngineSession,
+        url: String,
+        message: String,
+        respond: (Boolean) -> Unit
+    ) {
+        respond(false)
+    }
+
+    /**
+     * The page called `confirm()` — the windowless-dialog story is
+     * [onJsAlert]'s. [respond] is exactly once and main-threaded; `true` is
+     * OK, `false` is Cancel or a dismissal.
+     */
+    fun onJsConfirm(
+        session: EngineSession,
+        url: String,
+        message: String,
+        respond: (Boolean) -> Unit
+    ) {
+        respond(false)
+    }
+
+    /**
+     * The page called `prompt()` — the windowless-dialog story is
+     * [onJsAlert]'s. [defaultValue] is what the page asked the box to open
+     * with; [respond] is exactly once and main-threaded, answering the
+     * string the user confirmed with, or null for Cancel (which the page's
+     * `prompt()` sees as its `null` return, distinct from the empty
+     * string).
+     */
+    fun onJsPrompt(
+        session: EngineSession,
+        url: String,
+        message: String,
+        defaultValue: String,
+        respond: (String?) -> Unit
+    ) {
+        respond(null)
+    }
+
+    /**
+     * The page opened a `<select>` dropdown. Chromium's select popup is an
+     * Android dialog that needs the WebView host's window, and this engine's
+     * WebViews hold none (application context on purpose) — the
+     * windowless-dialog story is [onDateTimePickRequest]'s, and a dropdown
+     * was dead the same way a date field was.
+     *
+     * [options] is the script-side inventory as a JSON array of
+     * `{"v": value, "l": label, "s": selected, "d": disabled}` objects, the
+     * page's own order; [multiple] is the select's own `multiple` flag; and
+     * [value] is the field's current choice — the selected values joined
+     * with U+0000 when [multiple] is set. [respond] answers the same shape
+     * (single value, or the U+0000-joined choice for `multiple`), or null
+     * when the user dismissed the dialog; it is exactly once and
+     * main-threaded, and a superseding activation answers the previous
+     * request with null on its own.
+     *
+     * The default dismisses, for the same reason the date picker's does: a
+     * session with no UI must answer rather than leave the field waiting.
+     */
+    fun onSelectPickRequest(
+        session: EngineSession,
+        multiple: Boolean,
+        value: String,
+        options: String,
         respond: (String?) -> Unit
     ) {
         respond(null)

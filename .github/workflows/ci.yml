@@ -53,7 +53,7 @@ on:
         default: ''
   schedule:
     # NIGHTLY FULL-SUITE GUARD. A push to main runs the smoke subset (see the
-    # e2e job); the complete 108-test suite must still run somewhere, or a
+    # e2e job); the complete 117-test suite must still run somewhere, or a
     # regression in an unsmoked class ships unnoticed for weeks. 02:00 UTC
     # (09:00 WIB) sits after the day's pushes have settled. Only the e2e job
     # runs on this trigger — every other job carries
@@ -520,21 +520,23 @@ jobs:
     # runner for the 360-minute default.
     #
     # 120, NOT 90, AND THE NUMBER IS A MEASUREMENT RATHER THAN A GUESS. At 90
-    # the cap CANCELLED a run that had 106 of 108 tests done with ZERO
+    # the cap CANCELLED a run that had 115 of 117 tests done with ZERO
     # failures (run 40263798436: started 03:24:32, cancelled 04:54:44). A
     # cancelled job reports nothing about the two it never reached, and the
     # release job skips on it — so a suite that is merely slow enough read
-    # exactly like a suite that is broken. The suite is 108 instrumented tests
+    # exactly like a suite that is broken. The suite is 117 instrumented tests
     # driving a real UI on a 320x640 emulator; 80-95 minutes of test execution
     # plus ~8 for the boot and the pre-boot APK build is the honest range, and
     # the old ceiling sat inside it.
     #
     # SMOKE ON PUSH, FULL AT NIGHT. A plain push runs the smoke subset
-    # (E2E_SMOKE, 26 tests: the Google identity pair, navigation, tabs,
+    # (E2E_SMOKE, 35 tests: the Google identity pair, navigation, tabs,
     # browse flow, download, profile + TOTP isolation, desktop mode, text
-    # scale, IP/WebRTC policy) — the classes whose failure blocks a release
+    # scale, IP/WebRTC policy, and the field pickers — date/time/month/week/
+    # datetime-local/color plus the alert/confirm/prompt dialogs, the flow
+    # the field reports named) — the classes whose failure blocks a release
     # Google would refuse or a feature users touch daily. The complete
-    # 108-test suite runs on the nightly `schedule` trigger (09:00 WIB) and
+    # 117-test suite runs on the nightly `schedule` trigger (09:00 WIB) and
     # on a workflow_dispatch with an empty filter; the e2e_filter input keeps
     # its old meaning (a dispatch naming classes runs only those and can
     # never release). Smoke drops the push pipeline's emulator tail from
@@ -652,7 +654,7 @@ jobs:
           # The smoke subset: full class names, comma-separated, NO spaces —
           # the instrumentation runner splits this argument on the comma
           # only, and the selector below expands to exactly one word.
-          E2E_SMOKE: com.roombrowser.A00WarmupTest,com.roombrowser.GoogleIdentityE2eTest,com.roombrowser.GoogleSignInProbeE2eTest,com.roombrowser.BrowserNavigationE2eTest,com.roombrowser.MacroPickE2eTest,com.roombrowser.TabsE2eTest,com.roombrowser.E2EBrowseFlowTest,com.roombrowser.BlobDownloadE2eTest,com.roombrowser.ProfileIsolationTest,com.roombrowser.DesktopModeE2eTest,com.roombrowser.TextScaleE2eTest,com.roombrowser.WhatsMyIpE2eTest,com.roombrowser.TotpIsolationTest
+          E2E_SMOKE: com.roombrowser.A00WarmupTest,com.roombrowser.GoogleIdentityE2eTest,com.roombrowser.GoogleSignInProbeE2eTest,com.roombrowser.BrowserNavigationE2eTest,com.roombrowser.MacroPickE2eTest,com.roombrowser.TabsE2eTest,com.roombrowser.E2EBrowseFlowTest,com.roombrowser.BlobDownloadE2eTest,com.roombrowser.FieldPickersE2eTest,com.roombrowser.ProfileIsolationTest,com.roombrowser.DesktopModeE2eTest,com.roombrowser.TextScaleE2eTest,com.roombrowser.WhatsMyIpE2eTest,com.roombrowser.TotpIsolationTest
         with:
           api-level: 30
           arch: x86_64

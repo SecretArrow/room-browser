@@ -205,11 +205,12 @@ class RoomSessionListener(
         fun onFileChooserRequest(intent: Intent, accept: (Array<Uri>?) -> Unit)
 
         /**
-         * The page activated a date/time field (`date`, `time`, `month`,
-         * `datetime-local`). The engine cannot show the picker itself -- its
-         * WebViews hold no window a dialog could attach to -- so the host
-         * shows a native one and answers [respond] with the field's new value
-         * in the field's own format, or null when the user dismissed it.
+         * The page activated a date/time/color field (`date`, `time`,
+         * `month`, `week`, `datetime-local`, `color`). The engine cannot
+         * show the picker itself -- its WebViews hold no window a dialog
+         * could attach to -- so the host shows a native one and answers
+         * [respond] with the field's new value in the field's own format,
+         * or null when the user dismissed it.
          */
         fun onDateTimePickRequest(
             session: EngineSession,
@@ -217,6 +218,42 @@ class RoomSessionListener(
             value: String,
             min: String,
             max: String,
+            respond: (String?) -> Unit
+        )
+
+        /**
+         * The page called `alert()` / `confirm()` / `prompt()`. The engine
+         * cannot show the dialog itself -- its WebViews hold no window a
+         * dialog could attach to -- so the host shows a native one and
+         * answers [respond] exactly once. The prompt flavor's [respond]
+         * answers with the confirmed string or null for Cancel.
+         */
+        fun onJsAlert(session: EngineSession, url: String, message: String, respond: (Boolean) -> Unit)
+
+        fun onJsConfirm(session: EngineSession, url: String, message: String, respond: (Boolean) -> Unit)
+
+        fun onJsPrompt(
+            session: EngineSession,
+            url: String,
+            message: String,
+            defaultValue: String,
+            respond: (String?) -> Unit
+        )
+
+        /**
+         * The page opened a `<select>` dropdown — the windowless-dialog
+         * story is [onDateTimePickRequest]'s, and a dropdown was dead the
+         * same way a date field was. [options] is the page's own inventory
+         * as JSON (`{"v","l","s","d"}` per option); the host shows a list
+         * dialog and answers [respond] with the chosen value, the chosen
+         * values joined on U+0000 for a `multiple` select, or null when
+         * the user dismissed it.
+         */
+        fun onSelectPickRequest(
+            session: EngineSession,
+            multiple: Boolean,
+            value: String,
+            options: String,
             respond: (String?) -> Unit
         )
 
@@ -654,6 +691,34 @@ class RoomSessionListener(
         respond: (String?) -> Unit
     ) {
         callbacks.onDateTimePickRequest(session, type, value, min, max, respond)
+    }
+
+    override fun onJsAlert(session: EngineSession, url: String, message: String, respond: (Boolean) -> Unit) {
+        callbacks.onJsAlert(session, url, message, respond)
+    }
+
+    override fun onJsConfirm(session: EngineSession, url: String, message: String, respond: (Boolean) -> Unit) {
+        callbacks.onJsConfirm(session, url, message, respond)
+    }
+
+    override fun onJsPrompt(
+        session: EngineSession,
+        url: String,
+        message: String,
+        defaultValue: String,
+        respond: (String?) -> Unit
+    ) {
+        callbacks.onJsPrompt(session, url, message, defaultValue, respond)
+    }
+
+    override fun onSelectPickRequest(
+        session: EngineSession,
+        multiple: Boolean,
+        value: String,
+        options: String,
+        respond: (String?) -> Unit
+    ) {
+        callbacks.onSelectPickRequest(session, multiple, value, options, respond)
     }
 
     override fun onPageMessage(session: EngineSession, channel: String, payload: String) {

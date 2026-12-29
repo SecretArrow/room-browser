@@ -950,6 +950,142 @@ class BrowserViewModel(
     }
 
     /**
+     * One choosable option of a `<select>` the page opened, as the engine's
+     * page-side script inventoried it. [selected] is what the field held at
+     * activation — the dialog opens on it. Disabled options are dropped
+     * before this state: they cannot be chosen, and the page-side deliver
+     * keeps their selectedness exactly as the page left it.
+     */
+    data class SelectOption(
+        val value: String,
+        val label: String,
+        val selected: Boolean
+    )
+
+    /**
+     * A `<select>` dropdown the page opened, waiting for the browser UI to
+     * show its list dialog. Same windowless-dialog story as
+     * [DateTimePickRequest]: Chromium's select popup needs a window the
+     * engine's WebViews hold none of. A `multiple` select's answer is the
+     * chosen values joined on U+0000 — that field's value is its options'
+     * selectedness, not a string. [nonce] breaks data-class equality for
+     * two identical dropdowns in a row, exactly like [JsDialogRequest]'s.
+     */
+    data class SelectPickRequest(
+        val multiple: Boolean,
+        val options: List<SelectOption>,
+        val nonce: Long,
+        val respond: (String?) -> Unit
+    )
+
+    var pendingSelectPick by mutableStateOf<SelectPickRequest?>(null)
+        private set
+
+    /**
+     * Publish a dropdown for the UI. A second dropdown supersedes the first
+     * — the old select is answered with nothing, exactly like the date
+     * pick's supersede rule — and so does a date pick, because both go
+     * through the one dialog slot the UI layer shows at a time.
+     */
+    private fun requestSelectPick(
+        multiple: Boolean,
+        options: List<SelectOption>,
+        respond: (String?) -> Unit
+    ) {
+        pendingSelectPick?.respond?.invoke(null)
+        pendingDatePick?.let {
+            pendingDatePick = null
+            it.respond(null)
+        }
+        pendingSelectPick = SelectPickRequest(multiple, options, System.nanoTime(), respond)
+    }
+
+    /**
+     * Answer the outstanding dropdown: the chosen value, the chosen values
+     * joined on U+0000 for a `multiple` select, or null for a dismissal.
+     */
+    fun answerSelectPick(value: String?) {
+        pendingSelectPick?.respond?.invoke(value)
+        pendingSelectPick = null
+    }
+
+    /**
+     * The page's dropdown inventory, as the engine's page-side script
+     * serialized it — page-controlled, so anything malformed is skipped
+     * rather than trusted, and a list that parses to nothing is answered
+     * upstream with no dialog. Disabled options are dropped here: the
+     * dialog offers only what can be chosen. Unit tests cannot follow into
+     * org.json (the JVM stub returns defaults); the dropdown e2e exercises
+     * the parse for real.
+     */
+    private fun parseSelectOptions(options: String): List<SelectOption> {
+        val out = mutableListOf<SelectOption>()
+        runCatching {
+            val arr = JSONArray(options)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (o.optBoolean("d")) continue
+                val value = o.optString("v")
+                if (value.isEmpty()) continue
+                out += SelectOption(value, o.optString("l").ifEmpty { value }, o.optBoolean("s"))
+            }
+        }
+        return out
+    }
+
+    /**
+     * One live page dialog (`alert()` / `confirm()` / `prompt()`), waiting
+     * for the UI's answer. Same shape as [DateTimePickRequest]: the engine's
+     * WebViews hold no window a dialog could attach to, so the page's
+     * script-blocked call waits HERE until the browser's own activity shows
+     * a native one.
+     *
+     * [nonce] makes two IDENTICAL dialogs (same page, same message) distinct
+     * requests: Compose keyed the effect on the data class, and two equal
+     * requests in a row would look like one.
+     */
+    data class JsDialogRequest(
+        val kind: Kind,
+        val url: String,
+        val message: String,
+        val defaultValue: String,
+        val nonce: Long,
+        val respond: JsDialogRespond
+    )
+
+    /** The answer's shape per flavor: Boolean for alert/confirm, String? for prompt. */
+    fun interface JsDialogRespond {
+        fun answer(ok: Boolean, text: String?)
+    }
+
+    enum class Kind { ALERT, CONFIRM, PROMPT }
+
+    var pendingJsDialog by mutableStateOf<JsDialogRequest?>(null)
+        private set
+
+    /**
+     * Publish a page dialog for the UI. A second dialog supersedes the
+     * first -- the old script's call must be unblocked, exactly like the
+     * date pick's supersede rule.
+     */
+    private fun requestJsDialog(
+        kind: Kind,
+        url: String,
+        message: String,
+        defaultValue: String,
+        respond: JsDialogRespond
+    ) {
+        pendingJsDialog?.let { it.respond.answer(false, null) }
+        pendingJsDialog = JsDialogRequest(kind, url, message, defaultValue, System.nanoTime(), respond)
+    }
+
+    /** Answer the outstanding dialog: [text] only reaches a `prompt()`. */
+    fun answerJsDialog(ok: Boolean, text: String? = null) {
+        pendingJsDialog?.respond?.answer(ok, text)
+        pendingJsDialog = null
+    }
+
+    /**
      * A page the user asked to keep, waiting for the browser UI to print it.
      *
      * The print sheet belongs to the Activity and the engine module only ever
@@ -1433,6 +1569,76 @@ class BrowserViewModel(
                 return
             }
             requestDatePick(type, value, min, max, respond)
+        }
+
+        override fun onSelectPickRequest(
+            session: EngineSession,
+            multiple: Boolean,
+            value: String,
+            options: String,
+            respond: (String?) -> Unit
+        ) {
+            // Same rule as the date pick: a dropdown the user cannot tie to
+            // the page they are reading is not this surface's to show.
+            if (session !== activeSession) {
+                respond(null)
+                return
+            }
+            val choosable = parseSelectOptions(options)
+            if (choosable.isEmpty()) {
+                // Nothing choosable — an empty or all-disabled list, or
+                // JSON the page never should have sent. A dialog with
+                // nothing to pick is worse than no dialog, and the field
+                // keeps the value it already holds.
+                respond(null)
+                return
+            }
+            requestSelectPick(multiple, choosable, respond)
+        }
+
+        override fun onJsAlert(
+            session: EngineSession,
+            url: String,
+            message: String,
+            respond: (Boolean) -> Unit
+        ) {
+            // Same rule as the pickers: a dialog the user cannot tie to the
+            // page they are reading is a phish waiting to happen. A
+            // background tab's script still unblocks -- with Cancel.
+            if (session !== activeSession) {
+                respond(false)
+                return
+            }
+            requestJsDialog(BrowserViewModel.Kind.ALERT, url, message, "") { ok, _ -> respond(ok) }
+        }
+
+        override fun onJsConfirm(
+            session: EngineSession,
+            url: String,
+            message: String,
+            respond: (Boolean) -> Unit
+        ) {
+            if (session !== activeSession) {
+                respond(false)
+                return
+            }
+            requestJsDialog(BrowserViewModel.Kind.CONFIRM, url, message, "") { ok, _ -> respond(ok) }
+        }
+
+        override fun onJsPrompt(
+            session: EngineSession,
+            url: String,
+            message: String,
+            defaultValue: String,
+            respond: (String?) -> Unit
+        ) {
+            if (session !== activeSession) {
+                respond(null)
+                return
+            }
+            requestJsDialog(BrowserViewModel.Kind.PROMPT, url, message, defaultValue) { ok, text ->
+                respond(if (ok) text else null)
+            }
         }
 
         override fun onDownloadRequest(

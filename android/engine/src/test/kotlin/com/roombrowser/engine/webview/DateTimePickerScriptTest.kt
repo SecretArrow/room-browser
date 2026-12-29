@@ -26,10 +26,57 @@ class DateTimePickerScriptTest {
     }
 
     @Test
-    fun only_the_four_dialog_servable_types_are_answered() {
-        assertThat(script).contains("t === 'date' || t === 'time' || t === 'month' || t === 'datetime-local'")
-        // `week` has no Android dialog: it is not in the list.
-        assertThat(script).doesNotContain("'week'")
+    fun all_six_dialog_servable_types_are_answered() {
+        // `week` and `color` joined the family in v1.0.232: `week` is served
+        // by the date dialog and answered in its own `YYYY-Www` wire form,
+        // `color` by an RGB picker — both were dead fields before, exactly
+        // like `date` was.
+        assertThat(script).contains("t === 'date' || t === 'time' || t === 'month' || t === 'week' ||")
+        assertThat(script).contains("t === 'datetime-local' || t === 'color')")
+    }
+
+    @Test
+    fun a_click_inside_a_shadow_tree_names_the_field_not_its_host() {
+        // A web component's click is retargeted to the HOST element, which
+        // is not an input — `e.target` alone leaves every date field inside a
+        // shadow DOM dead, so the composed path is read first.
+        assertThat(script).contains("e.composedPath && e.composedPath()[0]")
+    }
+
+    @Test
+    fun showPicker_is_wrapped_into_the_bridge_for_the_six_types() {
+        // Pages open fields from their own buttons via showPicker(), which
+        // produces no click at all — so the prototype method itself routes
+        // bridgeable types here and steps through to the native call for the
+        // rest. The guard keeps a second injection from double-wrapping.
+        assertThat(script).contains("proto.showPicker = function () {")
+        assertThat(script).contains("if (activate(this)) return;")
+        assertThat(script).contains("return nativeShowPicker.apply(this, arguments);")
+        assertThat(script).contains("!proto.__rbShowPicker")
+    }
+
+    @Test
+    fun a_select_dropdown_is_bridged_with_its_own_inventory() {
+        // Chromium's select popup is a dialog with the same windowless
+        // problem, so a dropdown is activated through its own entry: the
+        // options travel as JSON (value, label, selected, disabled) and the
+        // current choice as the U+0000 join for a multiple select.
+        assertThat(script).contains("function activateSelect(el)")
+        assertThat(script).contains("el.tagName !== 'SELECT' || el.disabled")
+        assertThat(script).contains("iface.pickSelect(")
+        assertThat(script).contains("JSON.stringify(opts)")
+        assertThat(script).contains("chosen.join(String.fromCharCode(0))")
+    }
+
+    @Test
+    fun a_multiple_selects_answer_sets_options_not_the_value() {
+        // A multi-select field's value is its options' selectedness, not a
+        // string — the answer is split on U+0000 and applied per option, and
+        // a disabled option keeps the state the page left it in (it was
+        // never offered).
+        assertThat(script).contains("field.tagName === 'SELECT' && field.multiple")
+        assertThat(script).contains("picked.indexOf(field.options[k].value) >= 0")
+        assertThat(script).contains("if (o.disabled) continue;")
     }
 
     @Test

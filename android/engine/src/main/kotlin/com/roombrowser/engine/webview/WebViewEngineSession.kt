@@ -20,6 +20,8 @@ import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -2423,6 +2425,64 @@ internal class WebViewEngineSession(
             }
             return true
         }
+
+        /**
+         * `alert()` / `confirm()` / `prompt()`, bridged out for the same
+         * reason the date picker is: Chromium's JS dialogs are Android
+         * dialogs that need the WebView host's window, and this engine's
+         * WebViews hold none — the default path here was a silent nothing
+         * (or worse) on every `alert()` a page raised.
+         *
+         * `true` is returned whenever a listener takes the request, so the
+         * platform's own dead dialog never also appears; the JsResult is
+         * answered exactly once by the host, on the main thread, through the
+         * facade's respond callbacks. Without a listener the platform
+         * default runs — and `false` is returned — which is the honest
+         * answer for a session nobody is drawing.
+         */
+        override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+            val target = listener
+            if (target == null || result == null) return false
+            target.onJsAlert(this@WebViewEngineSession, url.orEmpty(), message.orEmpty()) { ok ->
+                runOnMain { if (!closed) runCatching { if (ok) result.confirm() else result.cancel() } }
+            }
+            return true
+        }
+
+        override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+            val target = listener
+            if (target == null || result == null) return false
+            target.onJsConfirm(this@WebViewEngineSession, url.orEmpty(), message.orEmpty()) { ok ->
+                runOnMain { if (!closed) runCatching { if (ok) result.confirm() else result.cancel() } }
+            }
+            return true
+        }
+
+        override fun onJsPrompt(
+            view: WebView?,
+            url: String?,
+            message: String?,
+            defaultValue: String?,
+            result: JsPromptResult?
+        ): Boolean {
+            val target = listener
+            if (target == null || result == null) return false
+            target.onJsPrompt(
+                this@WebViewEngineSession,
+                url.orEmpty(),
+                message.orEmpty(),
+                defaultValue.orEmpty()
+            ) { answer ->
+                runOnMain {
+                    if (!closed) {
+                        runCatching {
+                            if (answer == null) result.cancel() else result.confirm(answer)
+                        }
+                    }
+                }
+            }
+            return true
+        }
     }
 
     /**
@@ -2483,11 +2543,11 @@ internal class WebViewEngineSession(
     /**
      * The native half of the date/time pickers: the page-side activation
      * script (`DateTimePickerScript`, installed at document start) reports a
-     * tap on a date/time/month/datetime-local field, the app layer shows a
-     * native dialog in the browser's own activity (the engine's WebViews
-     * hold no window a dialog could attach to -- see DateTimePickerScript),
-     * and the answer travels back through [deliverDateTimePick] into the
-     * field the page tapped.
+     * tap on a date/time/month/week/datetime-local/color field or a select
+     * dropdown, the app layer shows a native dialog in the browser's own
+     * activity (the engine's WebViews hold no window a dialog could attach
+     * to -- see DateTimePickerScript), and the answer travels back through
+     * [deliverDateTimePick] into the field the page tapped.
      *
      * JavaBridge thread only, like every page-facing entry point: the pick
      * is handed to the main thread before anything page-visible happens.
@@ -2510,6 +2570,32 @@ internal class WebViewEngineSession(
                 }
                 val asked = listener?.onDateTimePickRequest(
                     this@WebViewEngineSession, type, value, min, max, respond
+                )
+                if (asked == null) respond(null)
+            }
+        }
+
+        /**
+         * The dropdown half: a `<select>` activation. The options inventory
+         * is page-controlled JSON the HOST parses — this bridge, like the
+         * console one, stays pure transport. The value travels as the
+         * U+0000-joined choice for `multiple` selects, mirroring
+         * [EngineSessionListener.onSelectPickRequest]'s contract.
+         */
+        @android.webkit.JavascriptInterface
+        fun pickSelect(token: String, multiple: Boolean, value: String, options: String) {
+            runOnMain {
+                if (closed) return@runOnMain
+                pendingDateTimePickToken?.let { deliverDateTimePick(it, null) }
+                pendingDateTimePickToken = token
+                val respond: (String?) -> Unit = { answer ->
+                    runOnMain {
+                        if (pendingDateTimePickToken == token) pendingDateTimePickToken = null
+                        if (!closed) deliverDateTimePick(token, answer)
+                    }
+                }
+                val asked = listener?.onSelectPickRequest(
+                    this@WebViewEngineSession, multiple, value, options, respond
                 )
                 if (asked == null) respond(null)
             }

@@ -350,6 +350,14 @@ Layar probe identitas kini menilai request yang benar-benar dikirim engine (dise
 
 - fix(browser): pull-to-refresh is gone for real this time, and the v1.0.229 guard stopped slowing every page down
 
+## v1.0.232 — 29 Desember 2026
+
+- feat(engine,ui): the picker family is whole — `week` and `color` join the bridge (a week is served by the date dialog and answered in its own `YYYY-Www` wire form, which no Android dialog speaks natively; a color gets the app's own RGB dialog), a click inside a shadow DOM names the FIELD via composedPath() instead of its host element, and `showPicker()` is wrapped into the bridge for the six types so pages that open fields from their own buttons reach it too
+- feat(engine,ui): `alert()` / `confirm()` / `prompt()` are answered — Chromium's JS modal is an Android dialog with the same windowless death as the date fields were, so every call was a silent nothing; the engine bridges the call, the browser's own activity shows the message, and every way out answers (an unanswered call leaves the page's script blocked forever)
+- feat(engine,ui): `<select>` dropdowns are answered — Chromium's select popup is a dialog with the same windowless problem, so dropdowns were dead alongside the date fields; the options inventory travels to the app, a tap on an item chooses it, a `multiple` select gets checkboxes answered as the U+0000 join (that field's value is its options' selectedness, not a string), and disabled options keep the state the page left them in
+- fix(ui): a `datetime-local` field's time dialog opens on the field's own `HH:mm`, not the wall clock — the whole `YYYY-MM-DDTHH:mm` is the field's value and the old parse never read the time out of it
+- test(e2e): the field pickers have a UI suite at last — every type (date, month, week, time, datetime-local, color, select, select multiple) plus the three script dialogs, each driven by a real tap and asserted on the PAGE's own `input`/`change` events, because a dialog that shows without its answer reaching the field is the field report again; it runs in the push smoke gate, next to the flows it guards
+
 ## v1.0.231 — 29 Desember 2026
 
 - fix(browser): four field-reported download/date bugs — exit-from-profile on open, dead date inputs, download-<millis> names, CSP-blocked blob reads
