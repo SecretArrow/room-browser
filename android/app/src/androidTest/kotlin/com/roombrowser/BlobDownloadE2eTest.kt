@@ -250,17 +250,23 @@ class BlobDownloadE2eTest {
      * A one-shot answer about the page's script state, for the failure
      * message: what the document is, whether the ledger's and the date
      * picker's marks exist, and whether the native bridges are visible.
-     * Read once, never retried — it is forensics, not an assertion.
+     * Read once, never retried — it is forensics, not an assertion. Built
+     * from a parts array so every quoted piece is a whole Kotlin string —
+     * the first draft's hand-joined fragments produced a JS quote that
+     * never closed and answered "null" instead of the state it went for.
      */
     private fun diagnostics(): String {
         val probe = (
             "(function () {" +
-                "return 'url=' + location.href +" +
-                " state=' + document.readyState +" +
-                " rbDl=' + typeof window.__rbDl +" +
-                " rbDate=' + typeof window.__rbDatePick +" +
-                " blob=' + typeof window.RoomBlob +" +
-                " date=' + typeof window.RoomDatePick;})()"
+                "var parts = [" +
+                "'url=' + location.href," +
+                "'state=' + document.readyState," +
+                "'rbDl=' + typeof window.__rbDl," +
+                "'rbDate=' + typeof window.__rbDatePick," +
+                "'blob=' + typeof window.RoomBlob," +
+                "'date=' + typeof window.RoomDatePick" +
+                "];" +
+                "return parts.join(' | ');})()"
             )
         val latch = CountDownLatch(1)
         val out = AtomicReference<String?>(null)

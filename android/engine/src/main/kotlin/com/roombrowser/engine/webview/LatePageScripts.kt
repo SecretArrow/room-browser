@@ -30,18 +30,28 @@ package com.roombrowser.engine.webview
  * any of these callbacks, so the wrap and the click listeners are in place
  * in time everywhere the fallback runs at all.
  *
- * THE WRAP ITSELF. [wrap] turns a script text into an IIFE that (1) runs
- * the script in THIS frame through an indirect `eval` — indirect so the
- * IIFE lands in the global scope exactly as a document-start injection
- * would — and (2) walks `iframe`s, running the same text inside each
- * same-origin frame's own `window.eval`. The document-start API injects
- * into every frame on its own; `evaluateJavascript` reaches only the main
- * frame, so the walk is what keeps a date field inside a same-origin
- * iframe answerable on an old provider. A cross-origin frame throws on
- * `contentWindow` property access and is skipped — that boundary is the
- * platform's. A page whose CSP forbids `eval` refuses the frame walk the
- * same way; the main-frame half is unaffected because it is the NATIVE
- * `evaluateJavascript` call, which no page policy governs.
+ * NO EVAL, ON PURPOSE. The wrapper's main-frame half SPLICES the script
+ * inline inside its own try — not as a string handed to `eval`. An eval
+ * answer is what the first draft shipped, and CI run 52466674120's own
+ * logs killed it: a page whose CSP lacks `'unsafe-eval'` refuses the eval
+ * call ("Refused to evaluate a string as JavaScript"), and strict-CSP
+ * pages are precisely the ones the ledger exists to serve — the wrapper
+ * reported `false` on the very page under test while `true` on the
+ * CSP-less document before it. The native `evaluateJavascript` call that
+ * carries the whole wrapper is browser-injected and no page policy governs
+ * it, so the INLINE splice runs everywhere the fallback reaches at all.
+ *
+ * IFRAMES STILL COST A STRING — the one thing the platform offers for
+ * injecting into a frame's world from the page world is a `<script>`
+ * element, so the frame walk appends one carrying the script text and
+ * removes it again. That is subject to the FRAME's own `unsafe-inline`
+ * allowance — a frame that refuses it is skipped silently, which is the
+ * same best-effort contract the walk always had (cross-origin
+ * `contentWindow` access throws and is skipped: that boundary is the
+ * platform's). `unsafe-inline` is a far more common allowance than the
+ * `unsafe-eval` the old walk leaned on, so the walk covers more pages than
+ * it did, and the main frame — where the field reports live — is covered
+ * unconditionally.
  *
  * IDEMPOTENCE IS THE SCRIPT'S, NOT THE WRAP'S. Both wrapped scripts begin
  * with their own installed-guard (`if (window.__rbDl) return` /
@@ -57,9 +67,13 @@ internal object LatePageScripts {
 
     /**
      * [script] as a self-contained main-frame injection that also reaches
-     * same-origin iframes. The script text becomes a JSON-style JS string
-     * literal — [jsStringLiteral] — because `eval` takes a string, and the
-     * whole frame walk is best-effort by design (every step guarded).
+     * same-origin iframes.
+     *
+     * The MAIN-FRAME half splices [script] INLINE — no eval, so no CSP can
+     * refuse it. The FRAME half re-injects the same text through a
+     * `<script>` element ([jsStringLiteral] carries it as an element's
+     * textContent), which a frame's CSP may or may not allow — best effort
+     * by contract, guarded at every step.
      *
      * [installedMark] is the global the script's own installed-guard sets
      * (`__rbDl` for the ledger, `__rbDatePick` for the date picker): the
@@ -69,18 +83,27 @@ internal object LatePageScripts {
      * carry when a provider misbehaves and the page itself says nothing.
      */
     fun wrap(script: String, installedMark: String): String {
-        val literal = jsStringLiteral(script)
+        val frameLiteral = jsStringLiteral(script)
         val mark = jsStringLiteral(installedMark)
         return """
             (function () {
-              var src = $literal;
-              try { (0, eval)(src); } catch (e) {}
+              try {
+                $script
+              } catch (e0) {}
               try {
                 var frames = document.querySelectorAll('iframe');
                 for (var i = 0; i < frames.length; i++) {
                   try {
                     var w = frames[i].contentWindow;
-                    if (w) { try { w.eval(src); } catch (e2) {} }
+                    var d = w && w.document;
+                    if (d && d.createElement && d.documentElement) {
+                      try {
+                        var s = d.createElement('script');
+                        s.textContent = $frameLiteral;
+                        (d.head || d.documentElement).appendChild(s);
+                        s.parentNode && s.parentNode.removeChild(s);
+                      } catch (e2) {}
+                    }
                   } catch (e3) {}
                 }
               } catch (e4) {}
@@ -95,9 +118,10 @@ internal object LatePageScripts {
      * a shared helper so this object stands alone for the unit test that
      * pins it; the cases are the same: quote, backslash and the two line
      * ends, everything else passes through (this text never enters an HTML
-     * script block, so the `<`/`&` armour the other escaper carries for
-     * inline embedding is not needed here — the native evaluateJavascript
-     * API takes the text raw).
+     * script block as MARKUP — it becomes an element's textContent — so the
+     * `<`/`&` armour the other escaper carries for inline embedding is not
+     * needed here; a `</script>` sequence inside a textContent is inert,
+     * the HTML parser is not reading it).
      */
     private fun jsStringLiteral(value: String): String = buildString {
         append('"')

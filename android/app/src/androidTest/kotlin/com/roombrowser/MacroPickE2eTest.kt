@@ -99,18 +99,37 @@ class MacroPickE2eTest {
         return condition()
     }
 
-    /** Cold-starts the engine on the pick page (the persisted profile is picked up). */
+    /**
+     * Cold-starts the engine on the pick page (the persisted profile is
+     * picked up).
+     *
+     * ONE RELAUNCH ON PURPOSE. The engine restores the profile's last tabs
+     * before the pick page's own load, and in a shared-emulator suite run
+     * those tabs can be dead `http://localhost:<port>/...` pages earlier
+     * suites' MockWebServers served — a restored dead tab boots the engine
+     * on a slow, retrying error surface, and on a starved runner the 30 s
+     * budget expires before the pick page ever paints (CI 52466674120: all
+     * four methods failed "Pick page must be loaded" in the retry pass on
+     * exactly that state, after the same code had passed the pass before).
+     * The relaunch is a fresh CLEAR_TASK start of the same intent — cheap,
+     * and it is what the retry pass itself would do anyway.
+     */
     private fun openEngineOnPickPage(): Boolean {
-        val url = server.url("/pick").toString()
-        targetContext.startActivity(
-            Intent()
-                .setClassName(targetContext.packageName, "com.roombrowser.browser.BrowserActivity")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                .putExtra("com.roombrowser.extra.INITIAL_URL", url)
-        )
-        val loaded = waitUntil(30_000) { device.hasObject(By.text("PICK-TARGET-ZONE")) }
-        if (loaded) device.waitForIdle(800)
-        return loaded
+        for (attempt in 1..2) {
+            val url = server.url("/pick").toString()
+            targetContext.startActivity(
+                Intent()
+                    .setClassName(targetContext.packageName, "com.roombrowser.browser.BrowserActivity")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    .putExtra("com.roombrowser.extra.INITIAL_URL", url)
+            )
+            val loaded = waitUntil(30_000) { device.hasObject(By.text("PICK-TARGET-ZONE")) }
+            if (loaded) {
+                device.waitForIdle(800)
+                return true
+            }
+        }
+        return false
     }
 
     /** The editor's handoff: a second launch of the RUNNING singleTask engine. */

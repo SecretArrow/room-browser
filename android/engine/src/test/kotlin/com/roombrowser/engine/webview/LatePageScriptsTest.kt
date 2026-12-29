@@ -7,43 +7,56 @@ import org.junit.Test
  * The pre-WebView-105 late-injection wrapper, pinned as text.
  *
  * The wrapper's two halves each have a failure mode this file exists to
- * keep dead: the main-frame half must run the wrapped script through an
- * INDIRECT eval (a direct one would bind the IIFE to the wrapper's scope —
- * harmless today, a trap tomorrow), and the frame walk must survive every
- * way a frame can refuse it (cross-origin throw, CSP-blocked eval, no
+ * keep dead. The main-frame half must SPLICE the script inline — an `eval`
+ * answer was what the first draft shipped, and CI 52466674120's own logs
+ * killed it: a page whose CSP lacks 'unsafe-eval' refused the eval and the
+ * wrapper reported "false" on exactly the strict-CSP pages the ledger
+ * exists to serve. The frame half must survive every way a frame can
+ * refuse it (cross-origin throw, a frame CSP without 'unsafe-inline', no
  * contentWindow) without ever taking the main-frame half down with it.
- * Both ends are strings with no compiler between them, so the agreement is
- * pinned here the same way its siblings ([DownloadLedgerScriptTest],
+ * Both ends are strings with no compiler between them, so the agreement
+ * is pinned here the same way its siblings ([DownloadLedgerScriptTest],
  * [DateTimePickerScriptTest]) pin theirs.
  */
 class LatePageScriptsTest {
 
     private val mark = "__rbDl"
 
-    private val wrapped =
-        LatePageScripts.wrap("/*SCRIPT-BODY*/(function () { return 1; })();", mark)
+    private val body = "/*SCRIPT-BODY*/(function () { return 1; })();"
+
+    private val wrapped = LatePageScripts.wrap(body, mark)
 
     @Test
-    fun the_script_travels_as_an_escaped_literal() {
-        // eval takes a string; the literal is the whole transport. The body
-        // must appear escaped INSIDE quotes, not spliced in raw.
-        assertThat(wrapped).contains("\"/*SCRIPT-BODY*/")
+    fun the_main_frame_half_splices_the_script_inline() {
+        // The body runs as its own statements inside the wrapper's try —
+        // NOT as a string handed to eval, which a strict CSP refuses (CI
+        // 52466674120: "Refused to evaluate a string as JavaScript" on the
+        // very page under test).
+        assertThat(wrapped).contains("try {\n    $body\n  } catch (e0) {}")
+        assertThat(wrapped).doesNotContain("eval(")
     }
 
     @Test
-    fun the_main_frame_half_runs_through_an_indirect_eval() {
-        // (0, eval) is the indirect form: global scope, exactly where a
-        // document-start injection would have landed the script.
-        assertThat(wrapped).contains("try { (0, eval)(src); } catch (e) {}")
+    fun the_frame_walk_injects_through_a_script_element() {
+        // The one injection primitive the page world offers for a FRAME is
+        // a <script> element; the text arrives as its textContent, escaped
+        // as a literal, and the element is removed again. A frame whose
+        // CSP refuses inline scripts is skipped — guarded, never fatal.
+        assertThat(wrapped).contains("var s = d.createElement('script');")
+        assertThat(wrapped).contains("s.textContent = \"$body\"")
+        assertThat(wrapped).contains("(d.head || d.documentElement).appendChild(s);")
+        assertThat(wrapped).contains("s.parentNode && s.parentNode.removeChild(s);")
     }
 
     @Test
     fun the_frame_walk_is_fully_guarded() {
-        // Every step can throw on its own (cross-origin contentWindow,
-        // CSP refusing a frame's eval, a page with no iframes); the walk is
-        // best-effort by contract and must never take the injection down.
+        // Every step can throw on its own (cross-origin contentWindow, a
+        // frame that is not a document yet, a page with no iframes); the
+        // walk is best-effort by contract and must never take the
+        // main-frame half down with it.
         assertThat(wrapped).contains("try {")
-        assertThat(wrapped).contains("if (w) { try { w.eval(src); } catch (e2) {} }")
+        assertThat(wrapped).contains("if (d && d.createElement && d.documentElement) {")
+        assertThat(wrapped).contains("} catch (e2) {}")
         assertThat(wrapped).contains("} catch (e3) {}")
         assertThat(wrapped).contains("} catch (e4) {}")
     }
@@ -70,15 +83,16 @@ class LatePageScriptsTest {
     }
 
     @Test
-    fun quotes_and_newlines_in_a_script_body_survive_the_literal() {
-        // A script body containing a quote, a backslash and a newline must
-        // arrive intact after eval — one broken escape breaks BOTH halves.
-        // Raw strings on BOTH sides so the expected form is the characters
-        // themselves rather than a second escaping to disagree with.
+    fun quotes_and_newlines_in_a_script_body_survive_the_frame_literal() {
+        // The FRAME half carries the script as a string literal: a body
+        // with a quote, a backslash and a newline must arrive intact after
+        // one broken escape breaks the whole walk. Raw strings on BOTH
+        // sides so the expected form is the characters themselves rather
+        // than a second escaping to disagree with.
         val hostile = """var a = "he said \"hi\"";""" + "\n" + """var b = 'line2';"""
         val wrappedHostile = LatePageScripts.wrap(hostile, mark)
         val expectedLiteral = """"var a = \"he said \\\"hi\\\"\";\nvar b = 'line2';""""
-        assertThat(wrappedHostile).contains(expectedLiteral)
+        assertThat(wrappedHostile).contains("s.textContent = $expectedLiteral")
     }
 
     @Test
