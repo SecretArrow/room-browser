@@ -75,7 +75,7 @@ class DateTimePickerScriptTest {
         // a disabled option keeps the state the page left it in (it was
         // never offered).
         assertThat(script).contains("field.tagName === 'SELECT' && field.multiple")
-        assertThat(script).contains("picked.indexOf(field.options[k].value) >= 0")
+        assertThat(script).contains("picked.indexOf(o.value) >= 0")
         assertThat(script).contains("if (o.disabled) continue;")
     }
 
